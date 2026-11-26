@@ -186,7 +186,9 @@ export function formatToPacificTime(isoString: string): string {
 /**
  * 构建高美感、极简克制的 Slack Block Kit 消息
  */
-export function buildTimelineEventBlocks(event: TimelineEvent): any[] {
+export function buildTimelineEventBlocks(
+  event: Pick<TimelineEvent, 'announced_at' | 'is_reply' | 'replying_to' | 'summary' | 'url'>,
+): any[] {
   const formattedTime = formatToPacificTime(event.announced_at);
 
   let mainText = '';
