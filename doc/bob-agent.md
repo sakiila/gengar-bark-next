@@ -2,9 +2,9 @@
 
 Gengar accepts new human messages mentioning the configured user in one private Slack channel. The local worker polls an authenticated endpoint, investigates with Codex and returns a draft. Gengar opens a DM to the configured user and includes the original message link.
 
-Gengar also shows the AI reply to the requester as an ephemeral reply. For mentions posted in an existing thread, the reply appears in that thread. For top-level mentions, it appears in the channel with a link to the mention. Slack only shows ephemeral messages while the requester is active. The owner's direct message remains available for follow-up.
+Gengar posts the short AI answer to a regular thread that members of the pilot channel can reopen. Top-level mentions start a new thread. Mentions already in a thread keep its parent. The full investigation and owner draft go to the owner's direct message.
 
-The 转人工 button forwards the captured original message, the requester-facing answer, and a thread link to the configured owner. Repeated clicks for the same reply return the current delivery state. The forwarding record lasts for 24 hours. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
+The 转人工 button forwards the original mention, the visible AI answer, and the thread link to the configured owner. Members can click the button and see a private confirmation. Gengar keeps a delivery marker to prevent duplicate DMs. After the original snapshot expires, Gengar reads the original from the Slack thread. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
 
 ## Gengar configuration
 

@@ -1,9 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
-import { handoffAction, saveHandoff } from '@/lib/bob-agent/handoff';
-import { claimMention, completeMention, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { answerBlockId, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
+import { claimMention, completeMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
+import { getThreadReplies, postBlockMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
 export const config = { api: { bodyParser: { sizeLimit: '16kb' } } };
 
@@ -57,22 +57,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const sections = saved.draft.status === 'failed'
         ? ['本次调查未完成。请查看原消息后手动跟进。']
         : [`调查结论\n${saved.draft.findings}`, `回复草稿\n${saved.draft.reply}`];
-      await sendInvestigationDm(pilot.user, sourceUrl, sections);
-      if (saved.job.requester && saved.draft.status === 'draft' && saved.draft.requesterReply?.trim()) {
-        const threadTs = saved.job.threadTs === saved.job.messageTs ? undefined : saved.job.threadTs;
-        try {
-          await saveHandoff(saved.job, saved.draft.requesterReply);
-          await postEphemeralMessage(pilot.channel, saved.job.requester, saved.draft.requesterReply, [
-            { type: 'section', text: { type: 'plain_text', text: saved.draft.requesterReply } },
-            { type: 'actions', elements: [
-              { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: handoffAction, value: id },
-            ] },
-            { type: 'context', elements: [{ type: 'mrkdwn', text: `<${sourceUrl}|查看原提及>` }] },
-          ], threadTs);
-        } catch {
-          // Slack only shows ephemeral messages to active users. The owner already has the draft.
-          console.warn('[bob-agent] Requester could not receive the ephemeral reply');
-        }
+      if (!saved.dmSent) {
+        await sendInvestigationDm(pilot.user, sourceUrl, sections);
+        await markPublication(id, lease, 'dmSent');
+      }
+      if (!saved.threadSent && saved.job.requester && saved.draft.status === 'draft' && saved.draft.requesterReply?.trim()) {
+        await saveHandoff(saved.job, saved.draft.requesterReply);
+        await postBlockMessage(pilot.channel, saved.job.threadTs, [
+          { type: 'section', block_id: answerBlockId, text: { type: 'plain_text', text: saved.draft.requesterReply } },
+          { type: 'actions', elements: [
+            { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: threadHandoffAction,
+              value: `${id}:${saved.job.messageTs}:${saved.job.threadTs}` },
+          ] },
+          { type: 'context', elements: [{ type: 'mrkdwn', text: `<${sourceUrl}|查看原提及>` }] },
+        ], saved.draft.requesterReply);
+        await markPublication(id, lease, 'threadSent');
       }
     }
     await completeMention(id, lease);
