@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { claimMention, completeMention, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { getThreadReplies, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
 export const config = { api: { bodyParser: { sizeLimit: '16kb' } } };
 
@@ -14,6 +14,7 @@ function isDraft(value: any): value is Draft {
   return value && ['draft', 'ignored', 'failed'].includes(value.status) &&
     typeof value.findings === 'string' && value.findings.length <= 2800 &&
     typeof value.reply === 'string' && value.reply.length <= 2800 &&
+    (value.requesterReply === undefined || (typeof value.requesterReply === 'string' && value.requesterReply.length <= 1500)) &&
     (value.status !== 'draft' || (value.findings.trim() && value.reply.trim()));
 }
 
@@ -55,6 +56,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ? ['本次调查未完成。请查看原消息后手动跟进。']
         : [`调查结论\n${saved.draft.findings}`, `回复草稿\n${saved.draft.reply}`];
       await sendInvestigationDm(pilot.user, sourceUrl, sections);
+      if (saved.job.requester && saved.draft.status === 'draft' && saved.draft.requesterReply?.trim()) {
+        const threadTs = saved.job.threadTs === saved.job.messageTs ? undefined : saved.job.threadTs;
+        try {
+          await postEphemeralMessage(pilot.channel, saved.job.requester, '🤖 Gengar · AI 回复', [
+            { type: 'section', text: { type: 'plain_text', text: `🤖 Gengar · AI 回复\n${saved.draft.requesterReply}` } },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: `<${sourceUrl}|查看原提及>` }] },
+          ], threadTs);
+        } catch {
+          // Slack only shows ephemeral messages to active users. The owner already has the draft.
+          console.warn('[bob-agent] Requester could not receive the ephemeral reply');
+        }
+      }
     }
     await completeMention(id, lease);
     return res.status(204).end();

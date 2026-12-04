@@ -8,6 +8,7 @@ export function getPilotConfig() {
 export interface MentionJob {
   id: string;
   channel: string;
+  requester?: string;
   threadTs: string;
   messageTs: string;
   text: string;
@@ -20,7 +21,7 @@ export function getMentionJob(payload: any, config: NonNullable<ReturnType<typeo
   const event = payload.event;
   if (payload.type !== 'event_callback' || payload.team_id !== config.team ||
       payload.is_ext_shared_channel || event?.type !== 'message' || event.channel_type !== 'group' ||
-      event.channel !== config.channel || !event.user ||
+      event.channel !== config.channel || typeof event.user !== 'string' || !/^[UW][A-Z0-9]+$/.test(event.user) ||
       event.bot_id || event.bot_profile || event.app_id || event.hidden || event.subtype ||
       typeof event.text !== 'string' || !slackTimestamp.test(event.ts) ||
       !/^Ev[A-Z0-9]+$/i.test(payload.event_id ?? '')) return null;
@@ -35,6 +36,7 @@ export function getMentionJob(payload: any, config: NonNullable<ReturnType<typeo
   return {
     id: payload.event_id,
     channel: event.channel,
+    requester: event.user,
     threadTs: slackTimestamp.test(event.thread_ts) ? event.thread_ts : event.ts,
     messageTs: event.ts,
     text: event.text.slice(0, 4000),

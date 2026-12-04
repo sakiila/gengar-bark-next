@@ -6,6 +6,7 @@ export interface Draft {
   status: 'draft' | 'ignored' | 'failed';
   findings: string;
   reply: string;
+  requesterReply?: string;
 }
 
 const prefix = 'gengar:bob-agent:v1:';
