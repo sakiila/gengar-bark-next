@@ -5,7 +5,10 @@ import handler from '@/pages/api/gengar/interactive';
 import { handleHandoff } from './handoff';
 import mcpActionsHandler from '@/pages/api/gengar/mcp-actions';
 
-jest.mock('./handoff', () => ({ handoffAction: 'bob_agent_handoff', handleHandoff: jest.fn() }));
+jest.mock('./handoff', () => ({
+  answerBlockId: 'bob_agent_answer', handoffAction: 'bob_agent_handoff',
+  threadHandoffAction: 'bob_agent_thread_handoff', handleHandoff: jest.fn(),
+}));
 jest.mock('@/pages/api/gengar/mcp-actions', () => ({ __esModule: true, default: jest.fn() }));
 
 const config = {
@@ -57,6 +60,18 @@ test('rejects an invalid signature', async () => {
 test('rejects clicks outside the pilot channel', async () => {
   expect((await interact({ ...click, channel: { id: 'COTHER' } })).res.status).toHaveBeenCalledWith(403);
   expect(handleHandoff).not.toHaveBeenCalled();
+});
+
+test('passes the thread source from a signed public reply click', async () => {
+  const input = { ...click, user: { id: 'UOTHER' },
+    actions: [{ action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.47:123.45' }],
+    message: { thread_ts: '123.45', blocks: [{ block_id: 'bob_agent_answer', text: { text: 'Short answer' } }] },
+  };
+  expect((await interact(input)).res.status).toHaveBeenCalledWith(200);
+  expect(handleHandoff).toHaveBeenCalledWith('EvTest', 'CTEST', 'UOTHER', 'UBOB',
+    { messageTs: '123.47', threadTs: '123.45', answer: 'Short answer' });
+  expect((await interact({ ...input, message: { ...input.message, thread_ts: '123.40' } })).res.status).toHaveBeenCalledWith(403);
+  expect(handleHandoff).toHaveBeenCalledTimes(1);
 });
 
 test('still routes existing Slack MCP actions with the parsed form payload', async () => {

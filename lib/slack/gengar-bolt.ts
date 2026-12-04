@@ -87,11 +87,10 @@ export async function postMessageByAnon(channel: string, thread_ts: string, text
  * @param thread_ts - Thread timestamp to reply in thread. If not provided, sends as a new message
  * @param blocks - Message blocks
  */
-export async function postBlockMessage(channel: string, thread_ts: string, blocks: any[]) {
-  if (!thread_ts || thread_ts.length === 0) {
-    return sendMessage({ channel, blocks });
-  }
-  return sendMessage({ channel, thread_ts, blocks });
+export async function postBlockMessage(channel: string, thread_ts: string, blocks: any[], text?: string) {
+  return sendMessage({ channel, blocks, ...(thread_ts ? { thread_ts } : {}), ...(text ? {
+    text, mrkdwn: false, unfurl_links: false, unfurl_media: false,
+  } : {}) });
 }
 
 /**
@@ -153,6 +152,13 @@ export async function getThreadReplies(channel: string, ts: string) {
     console.error('Error getting replies:', error);
     return 'unknown';
   }
+}
+
+export async function getThreadMessage(channel: string, threadTs: string, messageTs: string) {
+  const result = await botClient.conversations.replies({
+    channel, ts: threadTs, oldest: messageTs, latest: messageTs, inclusive: true, limit: 2,
+  });
+  return result.messages?.find((message) => message.ts === messageTs)?.text;
 }
 
 export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[]) {

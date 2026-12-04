@@ -57,18 +57,29 @@ export async function storeDraft(id: string, lease: string, draft: Draft) {
     if not job or redis.call('HGET', KEYS[1], 'sending') == ARGV[1] then return {} end
     redis.call('HSETNX', KEYS[1], 'result', ARGV[2])
     redis.call('HSET', KEYS[1], 'sending', ARGV[1])
-    return {job, redis.call('HGET', KEYS[1], 'result')}
-  `, [jobKey(id)], [lease, JSON.stringify(draft)]) as [MentionJob | string, Draft | string] | [];
+    return {job, redis.call('HGET', KEYS[1], 'result'),
+      redis.call('HEXISTS', KEYS[1], 'dmSent'), redis.call('HEXISTS', KEYS[1], 'threadSent')}
+  `, [jobKey(id)], [lease, JSON.stringify(draft)]) as [MentionJob | string, Draft | string, number, number] | [];
   if (!result.length) return null;
-  const [job, saved] = result;
+  const [job, saved, dmSent, threadSent] = result;
   return { job: typeof job === 'string' ? JSON.parse(job) as MentionJob : job,
-    draft: typeof saved === 'string' ? JSON.parse(saved) as Draft : saved };
+    draft: typeof saved === 'string' ? JSON.parse(saved) as Draft : saved,
+    dmSent: dmSent === 1, threadSent: threadSent === 1 };
+}
+
+export async function markPublication(id: string, lease: string, kind: 'dmSent' | 'threadSent') {
+  const marked = await redis.eval(`
+    if redis.call('HGET', KEYS[1], 'lease') ~= ARGV[1] then return 0 end
+    redis.call('HSET', KEYS[1], ARGV[2], '1')
+    return 1
+  `, [jobKey(id)], [lease, kind]);
+  if (marked !== 1) throw new Error('Worker lease changed before publication was recorded');
 }
 
 export async function completeMention(id: string, lease: string) {
   await redis.eval(`
     if redis.call('HGET', KEYS[1], 'lease') == ARGV[1] then
-      redis.call('HDEL', KEYS[1], 'job', 'result', 'lease', 'sending')
+      redis.call('HDEL', KEYS[1], 'job', 'result', 'lease', 'sending', 'dmSent', 'threadSent')
       redis.call('HSET', KEYS[1], 'done', '1')
       redis.call('ZREM', KEYS[2], ARGV[2])
     end

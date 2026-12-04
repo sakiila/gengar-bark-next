@@ -2,7 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import mcpActionsHandler from './mcp-actions';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
-import { handoffAction, handleHandoff } from '@/lib/bob-agent/handoff';
+import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
 
 export const config = { api: { bodyParser: false } };
 
@@ -29,18 +29,27 @@ export default async function handler(
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
 
-    if (actionId === handoffAction) {
+    if (actionId === handoffAction || actionId === threadHandoffAction) {
       if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();
       const pilot = getPilotConfig();
-      const id = payload.actions[0].value;
+      const value = payload.actions[0].value;
       const requester = payload.user?.id;
       if (!pilot || payload.type !== 'block_actions' || payload.team?.id !== pilot.team ||
           (payload.channel?.id ?? payload.container?.channel_id) !== pilot.channel ||
-          typeof id !== 'string' || !/^Ev[A-Z0-9]+$/i.test(id) ||
+          typeof value !== 'string' ||
           typeof requester !== 'string' || !/^[UW][A-Z0-9]+$/.test(requester)) return res.status(403).end();
+      const isThread = actionId === threadHandoffAction;
+      const action = isThread ? /^(Ev[A-Z0-9]+):(\d+\.\d+):(\d+\.\d+)$/i.exec(value) : /^(Ev[A-Z0-9]+)$/i.exec(value);
+      if (!action) return res.status(403).end();
+      const [, id, messageTs, threadTs] = action;
+      const blocks = payload.message?.blocks;
+      const answer = Array.isArray(blocks) ? blocks.find(block => block?.block_id === answerBlockId)?.text?.text : undefined;
+      if (isThread && (typeof answer !== 'string' || !answer.trim() || answer.length > 1500 ||
+        (payload.message?.thread_ts && payload.message.thread_ts !== threadTs))) return res.status(403).end();
       res.status(200).end();
       try {
-        await handleHandoff(id, pilot.channel, requester, pilot.user);
+        if (isThread) await handleHandoff(id, pilot.channel, requester, pilot.user, { messageTs, threadTs, answer });
+        else await handleHandoff(id, pilot.channel, requester, pilot.user);
       } catch {
         console.error('[bob-agent] Could not process handoff');
       }

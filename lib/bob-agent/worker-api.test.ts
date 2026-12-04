@@ -1,13 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/bob-agent';
-import { completeMention, storeDraft } from './queue';
+import { completeMention, markPublication, storeDraft } from './queue';
 import { saveHandoff } from './handoff';
-import { postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { postBlockMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
-jest.mock('./queue', () => ({ claimMention: jest.fn(), completeMention: jest.fn(), storeDraft: jest.fn() }));
-jest.mock('./handoff', () => ({ handoffAction: 'bob_agent_handoff', saveHandoff: jest.fn() }));
+jest.mock('./queue', () => ({ claimMention: jest.fn(), completeMention: jest.fn(), markPublication: jest.fn(), storeDraft: jest.fn() }));
+jest.mock('./handoff', () => ({
+  answerBlockId: 'bob_agent_answer', threadHandoffAction: 'bob_agent_thread_handoff', saveHandoff: jest.fn(),
+}));
 jest.mock('@/lib/slack/gengar-bolt', () => ({
-  getThreadReplies: jest.fn(), postEphemeralMessage: jest.fn(), sendInvestigationDm: jest.fn(),
+  getThreadReplies: jest.fn(), postBlockMessage: jest.fn(), sendInvestigationDm: jest.fn(),
 }));
 
 const token = 'test-only-worker-token'.repeat(2);
@@ -15,6 +17,7 @@ const draft = { status: 'draft' as const, findings: 'Found the code path', reply
   requesterReply: 'I found where it is handled' };
 const submission = { action: 'finish', id: 'EvTest', lease: 'a'.repeat(36), draft };
 const job = { id: 'EvTest', channel: 'CTEST', requester: 'UREQUESTER', threadTs: '123.45', messageTs: '123.46', text: 'Test' };
+const saved = { job, draft, dmSent: false, threadSent: false };
 const config = { BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
   BOB_AGENT_USER_ID: 'UBOB', BOB_AGENT_WORKER_TOKEN: token };
 const original = { ...process.env };
@@ -29,7 +32,7 @@ async function finish(body: object, auth = token) {
 beforeEach(() => {
   jest.clearAllMocks();
   Object.assign(process.env, config);
-  jest.mocked(storeDraft).mockResolvedValue({ job, draft });
+  jest.mocked(storeDraft).mockResolvedValue(saved);
 });
 
 afterEach(() => {
@@ -50,28 +53,33 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', 'https://app.slack.com/archives/CTEST/p12346',
     ['调查结论\nFound the code path', '回复草稿\nI traced the code path']);
   expect(saveHandoff).toHaveBeenCalledWith(job, 'I found where it is handled');
-  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', 'I found where it is handled',
+  expect(postBlockMessage).toHaveBeenCalledWith('CTEST', '123.45',
     expect.arrayContaining([
-      { type: 'section', text: { type: 'plain_text', text: 'I found where it is handled' } },
+      { type: 'section', block_id: 'bob_agent_answer', text: { type: 'plain_text', text: 'I found where it is handled' } },
       { type: 'actions', elements: [
-        { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_handoff', value: 'EvTest' },
+        { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.46:123.45' },
       ] },
     ]),
-    '123.45');
+    'I found where it is handled');
   expect(completeMention).toHaveBeenCalledWith(job.id, submission.lease);
 });
 
-test('links a top-level mention from a requester-only message when there is no existing thread', async () => {
-  jest.mocked(storeDraft).mockResolvedValueOnce({ job: { ...job, threadTs: job.messageTs }, draft });
+test('starts a regular thread for a top-level mention', async () => {
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, job: { ...job, threadTs: job.messageTs } });
   expect(await finish(submission)).toBe(204);
-  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', expect.any(String),
-    expect.arrayContaining([expect.objectContaining({ type: 'context' })]), undefined);
+  expect(postBlockMessage).toHaveBeenCalledWith('CTEST', job.messageTs,
+    expect.arrayContaining([expect.objectContaining({ type: 'context' })]), 'I found where it is handled');
 });
 
-test('completes the investigation when the requester is absent and Slack rejects ephemeral delivery', async () => {
-  jest.mocked(postEphemeralMessage).mockRejectedValueOnce(new Error('user_not_in_channel'));
+test('retries a failed thread publication without resending the owner DM', async () => {
+  jest.mocked(postBlockMessage).mockRejectedValueOnce(new Error('Slack unavailable'));
+  expect(await finish(submission)).toBe(503);
+  expect(markPublication).toHaveBeenCalledWith(job.id, submission.lease, 'dmSent');
+  expect(completeMention).not.toHaveBeenCalled();
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, dmSent: true });
   expect(await finish(submission)).toBe(204);
-  expect(completeMention).toHaveBeenCalledWith(job.id, submission.lease);
+  expect(sendInvestigationDm).toHaveBeenCalledTimes(1);
+  expect(markPublication).toHaveBeenCalledWith(job.id, submission.lease, 'threadSent');
 });
 
 test('does not deliver work with a stale lease', async () => {
