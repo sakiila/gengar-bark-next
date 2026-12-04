@@ -78,8 +78,8 @@ test('edits the existing card and offers GitHub review for a requested PR review
     expect.objectContaining({ type: 'section' }),
     expect.objectContaining({ elements: [
       expect.objectContaining({ action_id: 'bob_agent_thread_handoff' }),
-      { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_review_link',
-        url: 'https://github.com/MoeGolibrary/moego/pull/42/files' },
+      { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_prepare_approval',
+        value: 'https://github.com/MoeGolibrary/moego/pull/42/files' },
     ] }),
   ], 'I found where it is handled');
 });

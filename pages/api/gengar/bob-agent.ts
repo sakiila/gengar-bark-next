@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
-import { ensureCard, progressLabels, requestedPrReview, reviewLinkAction, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
+import { ensureCard, progressLabels, requestedPrReview, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
+import { approvalAction, claimApproval, finishApproval, isApprovalResult, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
 import { getThreadReplies, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 
@@ -34,6 +35,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    if (req.body?.action === 'claim-approval') {
+      const login = req.body.login;
+      if (typeof login !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(login)) return res.status(400).end();
+      const approval = await claimApproval(pilot.user, pilot.channel, login);
+      return approval ? res.status(200).json(approval) : res.status(204).end();
+    }
+    if (req.body?.action === 'finish-approval') {
+      const { id, lease, result } = req.body;
+      if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) ||
+          typeof lease !== 'string' || !/^[a-f0-9-]{36}$/.test(lease) || !isApprovalResult(result)) return res.status(400).end();
+      const item = await finishApproval(id, lease, pilot.user, pilot.channel, result);
+      if (!item) return res.status(409).end();
+      await sendApprovalFeedback(item);
+      return res.status(204).end();
+    }
     if (req.body?.action === 'claim') {
       const next = await claimMention();
       if (!next) return res.status(204).end();
@@ -87,7 +103,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const pr = saved.draft.status === 'draft' ? requestedPrReview(saved.job.text) : undefined;
       const verification = saved.draft.verification?.trim() || '在测试环境复现一次，核对实际结果是否符合上面的结论。';
       const secondary = pr
-        ? { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: reviewLinkAction, url: pr }
+        ? { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: approvalAction, value: pr }
         : saved.draft.status === 'draft'
           ? { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, action_id: verificationAction, value: verification }
           : null;

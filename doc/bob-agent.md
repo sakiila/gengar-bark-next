@@ -6,7 +6,7 @@ Gengar reacts with 👀 and posts one card to the mention's thread. The card mov
 
 The 转人工 button forwards the original mention, the visible AI answer, and the thread link to the configured owner. Members can click the button and see a private confirmation. Gengar keeps a delivery marker to prevent duplicate DMs. After the original snapshot expires, Gengar reads the original from the Slack thread. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
 
-For a request to review one GitHub PR, 直接 A opens its GitHub review page. GitHub controls who can submit the approval. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
+For a request to review one GitHub PR, 直接 A checks the current commit and sends the configured Slack owner a private confirmation. Only that owner can confirm. The Mac worker uses its logged-in GitHub account, rechecks the commit, and sends an Approve pinned to that SHA. A repeat click returns private feedback and does not submit a second review. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
 
 ## Gengar configuration
 
@@ -22,6 +22,8 @@ Use Node 20 or later and a signed-in Codex CLI. Set these variables in a dedicat
 BOB_AGENT_URL=https://<gengar-host>/api/gengar/bob-agent
 BOB_AGENT_WORKER_TOKEN=<same-random-token>
 BOB_AGENT_REPO=<absolute-path-to-the-approved-code-checkout>
+# Enable confirmed Approve using this specific GitHub CLI account.
+BOB_AGENT_GITHUB_LOGIN=<github-login>
 # Optional Jira issue lookup: JIRA_EMAIL and JIRA_API_TOKEN
 ```
 

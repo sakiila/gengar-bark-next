@@ -5,6 +5,7 @@ import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
 import { verificationAction } from '@/lib/bob-agent/card';
 import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
+import { approvalAction, beginApproval, confirmApproval, confirmApprovalAction, parsePr, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 
 export const config = { api: { bodyParser: false } };
 
@@ -30,6 +31,38 @@ export default async function handler(
     const payload = JSON.parse(req.body.payload);
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
+
+    if (actionId === approvalAction || actionId === confirmApprovalAction) {
+      if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();
+      const pilot = getPilotConfig();
+      const requester = payload.user?.id;
+      const value = payload.actions[0].value;
+      if (!pilot || payload.type !== 'block_actions' || payload.team?.id !== pilot.team ||
+          (payload.channel?.id ?? payload.container?.channel_id) !== pilot.channel ||
+          typeof requester !== 'string' || !/^[UW][A-Z0-9]+$/.test(requester) || typeof value !== 'string') {
+        return res.status(403).end();
+      }
+      const threadTs = payload.message?.thread_ts;
+      const thread = typeof threadTs === 'string' && /^\d+\.\d+$/.test(threadTs) ? threadTs : undefined;
+      res.status(200).end();
+      if (requester !== pilot.user) {
+        await postEphemeralMessage(pilot.channel, requester, '只有 Bob 可以确认 Approve。', undefined, thread);
+        return;
+      }
+      if (actionId === approvalAction) {
+        const target = parsePr(value);
+        const cardTs = payload.container?.message_ts ?? payload.message?.ts;
+        if (!target || !thread || typeof cardTs !== 'string' || !/^\d+\.\d+$/.test(cardTs)) return;
+        await sendApprovalFeedback(await beginApproval(requester, pilot.channel, thread, cardTs, target));
+      } else {
+        const fields = /^([a-f0-9]{64}):([a-f0-9-]{36})$/.exec(value);
+        if (!fields) return;
+        const item = await confirmApproval(fields[1], fields[2], requester, pilot.channel);
+        if (item) await sendApprovalFeedback(item);
+        else await postEphemeralMessage(pilot.channel, requester, '确认已过期，请重新点「直接 A」。', undefined, thread);
+      }
+      return;
+    }
 
     if (actionId === verificationAction) {
       if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();

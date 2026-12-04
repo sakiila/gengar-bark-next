@@ -5,7 +5,6 @@ import { reserveCard, saveCard } from './queue';
 import type { MentionJob } from './intake';
 
 export const verificationAction = 'bob_agent_verification';
-export const reviewLinkAction = 'bob_agent_review_link';
 export const progressLabels = {
   reading: '正在读 thread',
   references: '正在查看关联资料',
