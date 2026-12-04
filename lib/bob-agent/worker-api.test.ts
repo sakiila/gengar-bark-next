@@ -70,17 +70,30 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(completeMention).toHaveBeenCalledWith(job.id, submission.lease);
 });
 
-test('edits the existing card and offers GitHub review for a requested PR review', async () => {
+test('edits the existing card with one-click approval for the pinned PR revision', async () => {
+  const approvalSnapshot = { url: 'https://github.com/MoeGolibrary/moego/pull/42/files', head: 'a'.repeat(40), login: 'bob' };
   jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved,
-    job: { ...job, text: '请看这个 PR：https://github.com/MoeGolibrary/moego/pull/42' } });
+    job: { ...job, text: '请看这个 PR：https://github.com/MoeGolibrary/moego/pull/42' }, draft: { ...draft, approvalSnapshot } });
   expect(await finish(submission)).toBe(204);
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
     expect.objectContaining({ type: 'section' }),
     expect.objectContaining({ elements: [
       expect.objectContaining({ action_id: 'bob_agent_thread_handoff' }),
-      { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_prepare_approval',
-        value: 'https://github.com/MoeGolibrary/moego/pull/42/files' },
+      { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_one_click_approval',
+        accessibility_label: '直接 Approve 版本 aaaaaaaaaaaa', value: JSON.stringify(approvalSnapshot) },
     ] }),
+  ], 'I found where it is handled');
+});
+
+test('does not offer one-click approval without a snapshot for the same PR', async () => {
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved,
+    job: { ...job, text: '请看这个 PR：https://github.com/MoeGolibrary/moego/pull/42' },
+    draft: { ...draft, approvalSnapshot: { url: 'https://github.com/MoeGolibrary/moego/pull/43/files', head: 'a'.repeat(40), login: 'bob' } },
+  });
+  expect(await finish(submission)).toBe(204);
+  expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
+    expect.objectContaining({ type: 'section' }),
+    expect.objectContaining({ elements: [expect.objectContaining({ action_id: 'bob_agent_thread_handoff' })] }),
   ], 'I found where it is handled');
 });
 

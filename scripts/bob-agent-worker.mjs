@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { startApprovalPolling } from './bob-agent-approval.mjs';
+import { prepareApprovalSnapshot, startApprovalPolling } from './bob-agent-approval.mjs';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(import.meta.url);
@@ -228,7 +228,7 @@ async function work() {
       }
       if (!response.ok) throw new Error(`Could not claim work (HTTP ${response.status})`);
       if (response.status !== 204) {
-        const { job, lease, result, thread } = await response.json();
+        const { job, lease, result, thread, approvalUrl } = await response.json();
         let draft = result;
         if (!draft) {
           let stage = 'reading';
@@ -248,8 +248,11 @@ async function work() {
           };
           const heartbeat = setInterval(report, 12000);
           try {
+            if (approvalUrl) report('references');
+            const approvalSnapshot = await prepareApprovalSnapshot(approvalUrl, process.env);
             const { stdout } = await git(BOB_AGENT_REPO, ['rev-parse', '--verify', 'HEAD']);
             draft = await investigate(job, thread, BOB_AGENT_REPO, stdout.trim(), report);
+            if (approvalSnapshot && draft.status === 'draft') draft.approvalSnapshot = approvalSnapshot;
           } catch {
             draft = { status: 'failed', findings: '', reply: '' };
           } finally {

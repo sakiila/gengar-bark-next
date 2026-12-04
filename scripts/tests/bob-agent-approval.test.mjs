@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { executeApproval } from '../bob-agent-approval.mjs';
+import { executeApproval, prepareApprovalSnapshot } from '../bob-agent-approval.mjs';
 
 const login = 'bob-fixture';
 const head = 'a'.repeat(40);
@@ -27,6 +27,13 @@ test('preparing returns the current SHA without posting a review', async () => {
   const { api, requests } = fixture();
   assert.deepEqual(await executeApproval(item, 'prepare', login, api), { state: 'ready', login, head });
   assert.equal(requests.some(r => r.method === 'POST'), false);
+});
+
+test('preparing the new card reads the current commit and configured account without submitting', async () => {
+  const { api, requests } = fixture();
+  const url = 'https://github.com/ExampleOrg/example/pull/42/files';
+  assert.deepEqual(await prepareApprovalSnapshot(url, { BOB_AGENT_GITHUB_LOGIN: login }, api), { url, head, login });
+  assert.deepEqual(requests.map(r => r.method), ['GET', 'GET']);
 });
 
 test('only the submit phase posts Approve pinned to the confirmed SHA', async () => {

@@ -4,6 +4,7 @@ import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
 
 export const approvalAction = 'bob_agent_prepare_approval';
 export const confirmApprovalAction = 'bob_agent_confirm_approval';
+export const oneClickApprovalAction = 'bob_agent_one_click_approval';
 const prefix = 'gengar:bob-agent:approval:v1:';
 const pending = prefix + 'pending';
 const retention = 86400;
@@ -32,24 +33,36 @@ export function parsePr(value: string) {
   return match ? { repo: match[1], pr: match[2] } : null;
 }
 
-export async function beginApproval(user: string, channel: string, threadTs: string, cardTs: string, target: { repo: string; pr: string }) {
+export interface ApprovalSnapshot { url: string; head: string; login: string }
+
+export function isApprovalSnapshot(value: any): value is ApprovalSnapshot {
+  return typeof value?.url === 'string' && !!parsePr(value.url) &&
+    typeof value.head === 'string' && /^[a-f0-9]{40}$/.test(value.head) &&
+    typeof value.login === 'string' && /^[a-z0-9][a-z0-9-]{0,38}$/.test(value.login);
+}
+
+export async function queueOneClickApproval(user: string, channel: string, threadTs: string, cardTs: string, snapshot: ApprovalSnapshot) {
   const id = createHash('sha256').update(`${channel}:${cardTs}`).digest('hex');
-  const record: Approval = { id, nonce: randomUUID(), user, channel, threadTs, ...target, state: 'preparing' };
+  const target = parsePr(snapshot.url);
+  if (!target) throw new Error('Invalid approval target');
+  const now = Date.now();
+  const record: Approval = { id, nonce: randomUUID(), user, channel, threadTs, ...target,
+    head: snapshot.head, login: snapshot.login, state: 'queued', expires: now + confirmationMs };
+  const revision = `${prefix}revision:${target.repo.toLowerCase()}:${target.pr}:${snapshot.head}:${snapshot.login}`;
   return redis.eval<string[], Approval>(`
     local raw = redis.call('HGET', KEYS[1], 'data')
-    if raw then
-      local item = cjson.decode(raw)
-      local now = tonumber(ARGV[1])
-      local expired = item.state == 'ready' and item.expires <= now
-      local retryRead = item.state == 'unavailable' and not item.head and item.expires and item.expires <= now
-      if not expired and not retryRead then return raw end
+    if raw then return raw end
+    local item = cjson.decode(ARGV[2])
+    if redis.call('SET', KEYS[3], item.id, 'NX', 'EX', ARGV[3]) then
+      redis.call('ZADD', KEYS[2], ARGV[1], item.id)
+    else
+      item.state = 'duplicate'
     end
-    redis.call('DEL', KEYS[1])
-    redis.call('HSET', KEYS[1], 'data', ARGV[2])
+    raw = cjson.encode(item)
+    redis.call('HSET', KEYS[1], 'data', raw)
     redis.call('EXPIRE', KEYS[1], ARGV[3])
-    redis.call('ZADD', KEYS[2], ARGV[1], ARGV[4])
-    return ARGV[2]
-  `, [key(id), pending], [String(Date.now()), JSON.stringify(record), String(retention), id]);
+    return raw
+  `, [key(id), pending, revision], [String(now), JSON.stringify(record), String(retention)]);
 }
 
 export async function confirmApproval(id: string, nonce: string, user: string, channel: string) {
@@ -148,7 +161,7 @@ export async function finishApproval(id: string, lease: string, user: string, ch
 
 const feedback: Record<Exclude<State, 'ready'>, string> = {
   preparing: '正在核对 PR 版本，确认卡会发给你。',
-  queued: '已收到确认，等 Mac 提交 Approve。',
+  queued: '已接单，等 Mac 提交 Approve。',
   submitting: '正在提交 Approve。',
   approved: '已提交 Approve。',
   changed: 'PR 版本已更新，请重新发起审核。',

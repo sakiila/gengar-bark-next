@@ -13,6 +13,15 @@ function githubClient(env) {
   return run;
 }
 
+export async function prepareApprovalSnapshot(url, env, api = githubClient(env)) {
+  if (typeof url !== 'string') return undefined;
+  const target = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*)\/pull\/([1-9]\d{0,9})\/files$/.exec(url);
+  const login = env.BOB_AGENT_GITHUB_LOGIN?.toLowerCase();
+  if (!target || !login || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(login)) return undefined;
+  const approval = await executeApproval({ repo: target[1], pr: target[2] }, 'prepare', login, api);
+  return approval.state === 'ready' ? { url, head: approval.head, login } : undefined;
+}
+
 export async function executeApproval(item, phase, login, api, now = Date.now()) {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(item.repo) ||
       !/^[1-9]\d{0,9}$/.test(item.pr) || !['prepare', 'submit', 'check'].includes(phase)) {
