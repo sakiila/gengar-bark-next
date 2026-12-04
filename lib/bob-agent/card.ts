@@ -14,8 +14,34 @@ export const progressLabels = {
 };
 export type Progress = keyof typeof progressLabels;
 
-function statusBlock(job: MentionJob, emoji: string, label: string) {
-  return { type: 'section', block_id: `bob_agent_status_${job.id}`, text: { type: 'mrkdwn', text: `${emoji} *${label}*` } };
+type CardSection = { type: 'section'; text: { type: string; text: string; verbatim?: boolean } };
+type CardContext = { type: 'context'; elements: { type: 'plain_text'; text: string }[] };
+
+export function borderedCard(blockId: string, ...blocks: (CardSection | CardContext)[]) {
+  return {
+    type: 'layout',
+    block_id: blockId,
+    label: 'Gengar',
+    grid_lines: 'outer',
+    rows: blocks.map(block => ({ items: [{ block }] })),
+    fallback: blocks,
+  };
+}
+
+export function progressCard(job: MentionJob, stage?: Progress, now = Date.now()) {
+  const emoji = stage ? '🔍' : '👀';
+  const label = stage ? progressLabels[stage] : '收到，排队中。';
+  const blocks: (CardSection | CardContext)[] = [
+    { type: 'section', text: { type: 'mrkdwn', text: `${emoji} *${label}*` } },
+  ];
+  let text = `${emoji} ${label}`;
+  if (stage) {
+    const elapsed = Math.max(0, Math.floor(now / 1000 - Number(job.messageTs)));
+    const timing = `已用时 ${elapsed} 秒`;
+    blocks.push({ type: 'context', elements: [{ type: 'plain_text', text: timing }] });
+    text += ` · ${timing}`;
+  }
+  return { blocks: [borderedCard(`bob_agent_status_${job.id}`, ...blocks)], text };
 }
 
 export function formatCardAnswer(answer: string) {
@@ -26,10 +52,29 @@ export function formatCardAnswer(answer: string) {
   return { text, fallback: escaped };
 }
 
+export function resultCard<T>(blockId: string, answer: string, buttons: T[]) {
+  const formatted = formatCardAnswer(answer);
+  return {
+    blocks: [
+      borderedCard(blockId, { type: 'section', text: formatted.text }),
+      { type: 'actions', elements: buttons },
+    ],
+    text: formatted.fallback,
+  };
+}
+
 export function readCardAnswer(value: { type?: string; text?: unknown } | undefined) {
   if (typeof value?.text !== 'string') return undefined;
   if (value.type !== 'mrkdwn') return value.text;
   return value.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+export function readCardAnswerBlock(block: {
+  text?: Parameters<typeof readCardAnswer>[0];
+  rows?: { items?: { block?: { text?: Parameters<typeof readCardAnswer>[0] } }[] }[];
+  fallback?: { text?: Parameters<typeof readCardAnswer>[0] }[];
+} | undefined) {
+  return readCardAnswer(block?.rows?.[0]?.items?.[0]?.block?.text ?? block?.text ?? block?.fallback?.[0]?.text);
 }
 
 export async function ensureCard(job: MentionJob): Promise<string | undefined> {
@@ -50,8 +95,8 @@ export async function ensureCard(job: MentionJob): Promise<string | undefined> {
         } catch {
           console.warn('[bob-agent] Could not react to mention');
         }
-        const queued = '收到，排队中。';
-        const posted = await postBlockMessage(job.channel, job.threadTs, [statusBlock(job, '👀', queued)], `👀 ${queued}`);
+        const queued = progressCard(job);
+        const posted = await postBlockMessage(job.channel, job.threadTs, queued.blocks, queued.text);
         ts = posted.ts;
       }
       if (ts && await saveCard(job.id, lease, ts)) return ts;
@@ -65,13 +110,8 @@ export async function ensureCard(job: MentionJob): Promise<string | undefined> {
 export async function updateProgress(job: MentionJob, stage: Progress) {
   const ts = await ensureCard(job);
   if (!ts) return;
-  const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - Number(job.messageTs)));
-  const label = progressLabels[stage];
-  const timing = `已用时 ${elapsed} 秒`;
-  await updateBlockMessage(job.channel, ts, [
-    statusBlock(job, '🔍', label),
-    { type: 'context', elements: [{ type: 'plain_text', text: timing }] },
-  ], `🔍 ${label} · ${timing}`);
+  const card = progressCard(job, stage);
+  await updateBlockMessage(job.channel, ts, card.blocks, card.text);
 }
 
 export function requestedPrReview(text: string): string | undefined {
