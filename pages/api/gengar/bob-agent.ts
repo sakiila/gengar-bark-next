@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
+import { handoffAction, saveHandoff } from '@/lib/bob-agent/handoff';
 import { claimMention, completeMention, storeDraft, type Draft } from '@/lib/bob-agent/queue';
 import { getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
@@ -40,7 +41,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         author: message.user,
         text: message.text?.slice(0, 1500),
       })) : null;
-      return res.status(200).json({ ...next, thread });
+      const { originalText: _originalText, ...job } = next.job;
+      return res.status(200).json({ ...next, job, thread });
     }
 
     const { action, id, lease, draft } = req.body ?? {};
@@ -59,8 +61,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (saved.job.requester && saved.draft.status === 'draft' && saved.draft.requesterReply?.trim()) {
         const threadTs = saved.job.threadTs === saved.job.messageTs ? undefined : saved.job.threadTs;
         try {
-          await postEphemeralMessage(pilot.channel, saved.job.requester, '🤖 Gengar · AI 回复', [
-            { type: 'section', text: { type: 'plain_text', text: `🤖 Gengar · AI 回复\n${saved.draft.requesterReply}` } },
+          await saveHandoff(saved.job, saved.draft.requesterReply);
+          await postEphemeralMessage(pilot.channel, saved.job.requester, saved.draft.requesterReply, [
+            { type: 'section', text: { type: 'plain_text', text: saved.draft.requesterReply } },
+            { type: 'actions', elements: [
+              { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: handoffAction, value: id },
+            ] },
             { type: 'context', elements: [{ type: 'mrkdwn', text: `<${sourceUrl}|查看原提及>` }] },
           ], threadTs);
         } catch {

@@ -12,6 +12,7 @@ export interface MentionJob {
   threadTs: string;
   messageTs: string;
   text: string;
+  originalText?: string;
 }
 
 const slackTimestamp = /^\d+\.\d+$/;
@@ -40,5 +41,6 @@ export function getMentionJob(payload: any, config: NonNullable<ReturnType<typeo
     threadTs: slackTimestamp.test(event.thread_ts) ? event.thread_ts : event.ts,
     messageTs: event.ts,
     text: event.text.slice(0, 4000),
+    ...(event.text.length > 4000 ? { originalText: event.text.slice(0, 40000) } : {}),
   };
 }

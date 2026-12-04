@@ -4,6 +4,8 @@ Gengar accepts new human messages mentioning the configured user in one private 
 
 Gengar also shows the AI reply to the requester as an ephemeral reply. For mentions posted in an existing thread, the reply appears in that thread. For top-level mentions, it appears in the channel with a link to the mention. Slack only shows ephemeral messages while the requester is active. The owner's direct message remains available for follow-up.
 
+The 转人工 button forwards the captured original message, the requester-facing answer, and a thread link to the configured owner. Repeated clicks for the same reply return the current delivery state. The forwarding record lasts for 24 hours. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
+
 ## Gengar configuration
 
 1. Set `BOB_AGENT_TEAM_ID`, `BOB_AGENT_CHANNEL_ID`, `BOB_AGENT_USER_ID` and `BOB_AGENT_WORKER_TOKEN` in the Gengar server environment. Generate a random token of at least 32 characters and share it only with the worker. Leaving these settings blank disables the pilot.
