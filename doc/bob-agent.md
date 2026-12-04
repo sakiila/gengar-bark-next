@@ -6,7 +6,7 @@ Gengar reacts with 👀 and posts one card to the mention's thread. The card mov
 
 The 转人工 button forwards the original mention, the visible AI answer, and the thread link to the configured owner. Members can click the button and see a private confirmation. Gengar keeps a delivery marker to prevent duplicate DMs. After the original snapshot expires, Gengar reads the original from the Slack thread. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
 
-For a request to review one GitHub PR, 直接 A checks the current commit and sends the configured Slack owner a private confirmation. Only that owner can confirm. The Mac worker uses its logged-in GitHub account, rechecks the commit, and sends an Approve pinned to that SHA. A repeat click returns private feedback and does not submit a second review. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
+For a request to review one accessible GitHub PR, the worker binds 直接 A to the commit before publishing the card. The configured Slack owner's click queues an Approve using the logged-in GitHub account. The worker checks the commit again and pins the review to that SHA. A repeat click returns private feedback and does not submit a second review. Generate a new card for legacy buttons or a changed PR. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
 
 ## Gengar configuration
 

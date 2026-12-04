@@ -5,7 +5,8 @@ import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
 import { verificationAction } from '@/lib/bob-agent/card';
 import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
-import { approvalAction, beginApproval, confirmApproval, confirmApprovalAction, parsePr, sendApprovalFeedback } from '@/lib/bob-agent/approval';
+import { approvalAction, confirmApproval, confirmApprovalAction, isApprovalSnapshot, oneClickApprovalAction,
+  queueOneClickApproval, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 
 export const config = { api: { bodyParser: false } };
 
@@ -32,7 +33,7 @@ export default async function handler(
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
 
-    if (actionId === approvalAction || actionId === confirmApprovalAction) {
+    if (actionId === oneClickApprovalAction || actionId === approvalAction || actionId === confirmApprovalAction) {
       if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();
       const pilot = getPilotConfig();
       const requester = payload.user?.id;
@@ -46,14 +47,16 @@ export default async function handler(
       const thread = typeof threadTs === 'string' && /^\d+\.\d+$/.test(threadTs) ? threadTs : undefined;
       res.status(200).end();
       if (requester !== pilot.user) {
-        await postEphemeralMessage(pilot.channel, requester, '只有 Bob 可以确认 Approve。', undefined, thread);
+        await postEphemeralMessage(pilot.channel, requester, '只有 Bob 可以提交 Approve。', undefined, thread);
         return;
       }
-      if (actionId === approvalAction) {
-        const target = parsePr(value);
+      if (actionId === oneClickApprovalAction) {
+        const snapshot = JSON.parse(value);
         const cardTs = payload.container?.message_ts ?? payload.message?.ts;
-        if (!target || !thread || typeof cardTs !== 'string' || !/^\d+\.\d+$/.test(cardTs)) return;
-        await sendApprovalFeedback(await beginApproval(requester, pilot.channel, thread, cardTs, target));
+        if (!isApprovalSnapshot(snapshot) || !thread || typeof cardTs !== 'string' || !/^\d+\.\d+$/.test(cardTs)) return;
+        await sendApprovalFeedback(await queueOneClickApproval(requester, pilot.channel, thread, cardTs, snapshot));
+      } else if (actionId === approvalAction) {
+        await postEphemeralMessage(pilot.channel, requester, '这条是旧版卡片。请重新 @Bob 生成绑定 PR 版本的一键批准按钮。', undefined, thread);
       } else {
         const fields = /^([a-f0-9]{64}):([a-f0-9-]{36})$/.exec(value);
         if (!fields) return;

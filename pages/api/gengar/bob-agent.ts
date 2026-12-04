@@ -3,7 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
 import { ensureCard, progressLabels, requestedPrReview, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
-import { approvalAction, claimApproval, finishApproval, isApprovalResult, sendApprovalFeedback } from '@/lib/bob-agent/approval';
+import { claimApproval, finishApproval, isApprovalResult, isApprovalSnapshot, oneClickApprovalAction, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
 import { getThreadReplies, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 
@@ -19,6 +19,7 @@ function isDraft(value: any): value is Draft {
     typeof value.reply === 'string' && value.reply.length <= 2800 &&
     (value.requesterReply === undefined || (typeof value.requesterReply === 'string' && value.requesterReply.length <= 1500)) &&
     (value.verification === undefined || (typeof value.verification === 'string' && value.verification.length <= 500)) &&
+    (value.approvalSnapshot === undefined || isApprovalSnapshot(value.approvalSnapshot)) &&
     (value.status !== 'draft' || (value.findings.trim() && value.reply.trim()));
 }
 
@@ -61,7 +62,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         text: message.text?.slice(0, 1500),
       })) : null;
       const { originalText: _originalText, ...job } = next.job;
-      return res.status(200).json({ ...next, job, thread });
+      return res.status(200).json({ ...next, job, thread, approvalUrl: requestedPrReview(job.text) });
     }
 
     const { action, id, lease, draft, stage } = req.body ?? {};
@@ -101,10 +102,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           value: `${id}:${saved.job.messageTs}:${saved.job.threadTs}` },
       ];
       const pr = saved.draft.status === 'draft' ? requestedPrReview(saved.job.text) : undefined;
+      const snapshot = pr && saved.draft.approvalSnapshot?.url === pr ? saved.draft.approvalSnapshot : undefined;
       const verification = saved.draft.verification?.trim() || '在测试环境复现一次，核对实际结果是否符合上面的结论。';
-      const secondary = pr
-        ? { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: approvalAction, value: pr }
-        : saved.draft.status === 'draft'
+      const secondary = snapshot
+        ? { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: oneClickApprovalAction,
+          accessibility_label: `直接 Approve 版本 ${snapshot.head.slice(0, 12)}`, value: JSON.stringify(snapshot) }
+        : !pr && saved.draft.status === 'draft'
           ? { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, action_id: verificationAction, value: verification }
           : null;
       await updateBlockMessage(pilot.channel, cardTs, [

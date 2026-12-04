@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { redis } from '@/lib/upstash/upstash';
 import type { MentionJob } from './intake';
+import type { ApprovalSnapshot } from './approval';
 
 export interface Draft {
   status: 'draft' | 'ignored' | 'failed';
@@ -8,6 +9,7 @@ export interface Draft {
   reply: string;
   requesterReply?: string;
   verification?: string;
+  approvalSnapshot?: ApprovalSnapshot;
 }
 
 const prefix = 'gengar:bob-agent:v1:';
