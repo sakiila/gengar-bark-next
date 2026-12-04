@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { startApprovalPolling } from './bob-agent-approval.mjs';
 
 const exec = promisify(execFile);
 const script = fileURLToPath(import.meta.url);
@@ -218,6 +219,7 @@ async function work() {
     body: JSON.stringify(body),
   });
   const once = process.argv.includes('--once');
+  if (!once) startApprovalPolling(call, process.env);
   do {
     try {
       const response = await call({ action: 'claim' });

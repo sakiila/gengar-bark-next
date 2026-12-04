@@ -5,6 +5,7 @@ import handler from '@/pages/api/gengar/interactive';
 import { handleHandoff } from './handoff';
 import mcpActionsHandler from '@/pages/api/gengar/mcp-actions';
 import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
+import { beginApproval, confirmApproval, sendApprovalFeedback } from './approval';
 
 jest.mock('./handoff', () => ({
   answerBlockId: 'bob_agent_answer', handoffAction: 'bob_agent_handoff',
@@ -12,6 +13,9 @@ jest.mock('./handoff', () => ({
 }));
 jest.mock('@/pages/api/gengar/mcp-actions', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/lib/slack/gengar-bolt', () => ({ postEphemeralMessage: jest.fn() }));
+jest.mock('./approval', () => ({
+  ...jest.requireActual('./approval'), beginApproval: jest.fn(), confirmApproval: jest.fn(), sendApprovalFeedback: jest.fn(),
+}));
 
 const config = {
   SLACK_SIGNING_SECRET: 'test-secret', BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
@@ -81,6 +85,37 @@ test('still routes existing Slack MCP actions with the parsed form payload', asy
   const { res, req } = await interact(payload);
   expect(mcpActionsHandler).toHaveBeenCalledWith(req, res);
   expect(JSON.parse(req.body.payload)).toEqual(payload);
+});
+
+const approvalClick = {
+  ...click, message: { thread_ts: '123.45', ts: '123.47' },
+  actions: [{ action_id: 'bob_agent_prepare_approval', value: 'https://github.com/acme/repo/pull/42/files' }],
+};
+
+test('only the configured Slack owner can begin or confirm a review', async () => {
+  expect((await interact(approvalClick)).res.status).toHaveBeenCalledWith(200);
+  const confirmation = { ...approvalClick, actions: [{ action_id: 'bob_agent_confirm_approval',
+    value: '1'.repeat(64) + ':' + 'a'.repeat(36) }] };
+  expect((await interact(confirmation)).res.status).toHaveBeenCalledWith(200);
+  expect(beginApproval).not.toHaveBeenCalled();
+  expect(confirmApproval).not.toHaveBeenCalled();
+  expect(postEphemeralMessage).toHaveBeenCalledTimes(2);
+  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', '只有 Bob 可以确认 Approve。', undefined, '123.45');
+});
+
+test('separates the signed prepare and confirm clicks', async () => {
+  const ownerClick = { ...approvalClick, user: { id: 'UBOB' } };
+  expect((await interact(ownerClick, false)).res.status).toHaveBeenCalledWith(403);
+  expect(beginApproval).not.toHaveBeenCalled();
+  expect((await interact(ownerClick)).res.status).toHaveBeenCalledWith(200);
+  expect(beginApproval).toHaveBeenCalledWith('UBOB', 'CTEST', '123.45', '123.47', { repo: 'acme/repo', pr: '42' });
+  expect(confirmApproval).not.toHaveBeenCalled();
+  expect(sendApprovalFeedback).toHaveBeenCalledTimes(1);
+  const id = '1'.repeat(64);
+  const nonce = 'a'.repeat(36);
+  expect((await interact({ ...ownerClick, actions: [{ action_id: 'bob_agent_confirm_approval', value: `${id}:${nonce}` }] }))
+    .res.status).toHaveBeenCalledWith(200);
+  expect(confirmApproval).toHaveBeenCalledWith(id, nonce, 'UBOB', 'CTEST');
 });
 
 test('shows verification steps only to the pilot member who clicked', async () => {
