@@ -2,8 +2,9 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
-import { claimMention, completeMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { getThreadReplies, postBlockMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { ensureCard, progressLabels, requestedPrReview, reviewLinkAction, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
+import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
+import { getThreadReplies, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 
 export const config = { api: { bodyParser: { sizeLimit: '16kb' } } };
 
@@ -16,6 +17,7 @@ function isDraft(value: any): value is Draft {
     typeof value.findings === 'string' && value.findings.length <= 2800 &&
     typeof value.reply === 'string' && value.reply.length <= 2800 &&
     (value.requesterReply === undefined || (typeof value.requesterReply === 'string' && value.requesterReply.length <= 1500)) &&
+    (value.verification === undefined || (typeof value.verification === 'string' && value.verification.length <= 500)) &&
     (value.status !== 'draft' || (value.findings.trim() && value.reply.trim()));
 }
 
@@ -36,6 +38,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const next = await claimMention();
       if (!next) return res.status(204).end();
       if (next.job.channel !== pilot.channel) return res.status(409).end();
+      if (!next.result) await updateProgress(next.job, 'reading').catch(() => {});
       const messages = next.result ? null : await getThreadReplies(next.job.channel, next.job.threadTs);
       const thread = Array.isArray(messages) ? messages.slice(0, 24).map((message) => ({
         author: message.user,
@@ -45,11 +48,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({ ...next, job, thread });
     }
 
-    const { action, id, lease, draft } = req.body ?? {};
-    if (action !== 'finish' || typeof id !== 'string' || !/^Ev[A-Z0-9]+$/i.test(id) ||
-        typeof lease !== 'string' || !/^[a-f0-9-]{36}$/.test(lease) || !isDraft(draft)) {
+    const { action, id, lease, draft, stage } = req.body ?? {};
+    if (typeof id !== 'string' || !/^Ev[A-Z0-9]+$/i.test(id) ||
+        typeof lease !== 'string' || !/^[a-f0-9-]{36}$/.test(lease)) {
       return res.status(400).end();
     }
+    if (action === 'progress') {
+      if (typeof stage !== 'string' || !Object.prototype.hasOwnProperty.call(progressLabels, stage)) return res.status(400).end();
+      const job = await getLeasedMention(id, lease);
+      if (!job || job.channel !== pilot.channel) return res.status(409).end();
+      await updateProgress(job, stage as Progress);
+      return res.status(204).end();
+    }
+    if (action !== 'finish' || !isDraft(draft)) return res.status(400).end();
     const saved = await storeDraft(id, lease, draft);
     if (!saved || saved.job.channel !== pilot.channel) return res.status(409).end();
     if (saved.draft.status !== 'ignored') {
@@ -61,18 +72,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         await sendInvestigationDm(pilot.user, sourceUrl, sections);
         await markPublication(id, lease, 'dmSent');
       }
-      if (!saved.threadSent && saved.job.requester && saved.draft.status === 'draft' && saved.draft.requesterReply?.trim()) {
-        await saveHandoff(saved.job, saved.draft.requesterReply);
-        await postBlockMessage(pilot.channel, saved.job.threadTs, [
-          { type: 'section', block_id: answerBlockId, text: { type: 'plain_text', text: saved.draft.requesterReply } },
-          { type: 'actions', elements: [
-            { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: threadHandoffAction,
-              value: `${id}:${saved.job.messageTs}:${saved.job.threadTs}` },
-          ] },
-          { type: 'context', elements: [{ type: 'mrkdwn', text: `<${sourceUrl}|查看原提及>` }] },
-        ], saved.draft.requesterReply);
-        await markPublication(id, lease, 'threadSent');
-      }
+    }
+    if (!saved.threadSent && saved.job.requester) {
+      const answer = saved.draft.status === 'ignored' ? '想查什么？发个问题或 PR 链接。'
+        : saved.draft.status === 'failed' ? '这次没查完。可以点「转人工」请 Bob 跟进。'
+          : saved.draft.requesterReply?.trim() || '这次没有可以分享的结论，Bob 会跟进。';
+      const cardTs = await ensureCard(saved.job);
+      if (!cardTs) return res.status(503).end();
+      await saveHandoff(saved.job, answer);
+      const buttons = [
+        { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: threadHandoffAction,
+          value: `${id}:${saved.job.messageTs}:${saved.job.threadTs}` },
+      ];
+      const pr = saved.draft.status === 'draft' ? requestedPrReview(saved.job.text) : undefined;
+      const verification = saved.draft.verification?.trim() || '在测试环境复现一次，核对实际结果是否符合上面的结论。';
+      const secondary = pr
+        ? { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: reviewLinkAction, url: pr }
+        : saved.draft.status === 'draft'
+          ? { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, action_id: verificationAction, value: verification }
+          : null;
+      await updateBlockMessage(pilot.channel, cardTs, [
+        { type: 'section', block_id: answerBlockId, text: { type: 'plain_text', text: answer } },
+        { type: 'actions', elements: secondary ? [...buttons, secondary] : buttons },
+      ], answer);
+      await markPublication(id, lease, 'threadSent');
     }
     await completeMention(id, lease);
     return res.status(204).end();

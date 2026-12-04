@@ -7,6 +7,7 @@ export interface Draft {
   findings: string;
   reply: string;
   requesterReply?: string;
+  verification?: string;
 }
 
 const prefix = 'gengar:bob-agent:v1:';
@@ -16,14 +17,47 @@ const retention = 24 * 60 * 60;
 const leaseMs = 10 * 60 * 1000;
 
 export async function enqueueMention(job: MentionJob) {
-  await redis.eval(`
+  return (await redis.eval(`
     if redis.call('EXISTS', KEYS[1]) == 0 then
       redis.call('HSET', KEYS[1], 'job', ARGV[1])
       redis.call('EXPIRE', KEYS[1], ARGV[2])
       redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+      return 1
     end
+    return 0
+  `, [jobKey(job.id), ready], [JSON.stringify(job), retention, Date.now(), job.id])) === 1;
+}
+
+export async function getLeasedMention(id: string, lease: string): Promise<MentionJob | null> {
+  const result = await redis.eval<string[], MentionJob | string | null>(`
+    if redis.call('HGET', KEYS[1], 'lease') ~= ARGV[1] or
+        redis.call('HEXISTS', KEYS[1], 'result') == 1 then return nil end
+    return redis.call('HGET', KEYS[1], 'job')
+  `, [jobKey(id)], [lease]);
+  return typeof result === 'string' ? JSON.parse(result) : result;
+}
+
+export async function reserveCard(id: string, lease: string) {
+  const now = Date.now();
+  return redis.eval<string[], { ts?: string; create?: boolean; recover?: boolean }>(`
+    if redis.call('HEXISTS', KEYS[1], 'job') == 0 then return '{}' end
+    local ts = redis.call('HGET', KEYS[1], 'cardTs')
+    if ts then return cjson.encode({ts = ts}) end
+    local deadline = redis.call('HGET', KEYS[1], 'cardDeadline')
+    if deadline and tonumber(deadline) > tonumber(ARGV[1]) then return '{}' end
+    redis.call('HSET', KEYS[1], 'cardLease', ARGV[2], 'cardDeadline', ARGV[3])
+    return cjson.encode({create = true, recover = deadline ~= false})
+  `, [jobKey(id)], [String(now), lease, String(now + 20000)]);
+}
+
+export async function saveCard(id: string, lease: string, ts: string) {
+  const saved = await redis.eval(`
+    if redis.call('HGET', KEYS[1], 'cardLease') ~= ARGV[1] then return 0 end
+    redis.call('HSET', KEYS[1], 'cardTs', ARGV[2])
+    redis.call('HDEL', KEYS[1], 'cardLease', 'cardDeadline')
     return 1
-  `, [jobKey(job.id), ready], [JSON.stringify(job), retention, Date.now(), job.id]);
+  `, [jobKey(id)], [lease, ts]);
+  return saved === 1;
 }
 
 export async function claimMention() {
@@ -79,7 +113,7 @@ export async function markPublication(id: string, lease: string, kind: 'dmSent' 
 export async function completeMention(id: string, lease: string) {
   await redis.eval(`
     if redis.call('HGET', KEYS[1], 'lease') == ARGV[1] then
-      redis.call('HDEL', KEYS[1], 'job', 'result', 'lease', 'sending', 'dmSent', 'threadSent')
+      redis.call('HDEL', KEYS[1], 'job', 'result', 'lease', 'sending', 'dmSent', 'threadSent', 'cardTs', 'cardLease', 'cardDeadline')
       redis.call('HSET', KEYS[1], 'done', '1')
       redis.call('ZREM', KEYS[2], ARGV[2])
     end

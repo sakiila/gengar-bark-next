@@ -3,6 +3,8 @@ import mcpActionsHandler from './mcp-actions';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
+import { verificationAction } from '@/lib/bob-agent/card';
+import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
 
 export const config = { api: { bodyParser: false } };
 
@@ -28,6 +30,24 @@ export default async function handler(
     const payload = JSON.parse(req.body.payload);
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
+
+    if (actionId === verificationAction) {
+      if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();
+      const pilot = getPilotConfig();
+      const requester = payload.user?.id;
+      const value = payload.actions[0].value;
+      const threadTs = payload.message?.thread_ts;
+      if (!pilot || payload.type !== 'block_actions' || payload.team?.id !== pilot.team ||
+          (payload.channel?.id ?? payload.container?.channel_id) !== pilot.channel ||
+          typeof requester !== 'string' || !/^[UW][A-Z0-9]+$/.test(requester) ||
+          typeof value !== 'string' || !value.trim() || value.length > 500 ||
+          typeof threadTs !== 'string' || !/^\d+\.\d+$/.test(threadTs)) return res.status(403).end();
+      res.status(200).end();
+      await postEphemeralMessage(pilot.channel, requester, '怎么验证', [
+        { type: 'section', text: { type: 'plain_text', text: value } },
+      ], threadTs);
+      return;
+    }
 
     if (actionId === handoffAction || actionId === threadHandoffAction) {
       if (!verifySlackEvent(raw, req.headers)) return res.status(403).end();

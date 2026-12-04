@@ -4,12 +4,14 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/interactive';
 import { handleHandoff } from './handoff';
 import mcpActionsHandler from '@/pages/api/gengar/mcp-actions';
+import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
 
 jest.mock('./handoff', () => ({
   answerBlockId: 'bob_agent_answer', handoffAction: 'bob_agent_handoff',
   threadHandoffAction: 'bob_agent_thread_handoff', handleHandoff: jest.fn(),
 }));
 jest.mock('@/pages/api/gengar/mcp-actions', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('@/lib/slack/gengar-bolt', () => ({ postEphemeralMessage: jest.fn() }));
 
 const config = {
   SLACK_SIGNING_SECRET: 'test-secret', BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
@@ -79,4 +81,14 @@ test('still routes existing Slack MCP actions with the parsed form payload', asy
   const { res, req } = await interact(payload);
   expect(mcpActionsHandler).toHaveBeenCalledWith(req, res);
   expect(JSON.parse(req.body.payload)).toEqual(payload);
+});
+
+test('shows verification steps only to the pilot member who clicked', async () => {
+  const input = { ...click, message: { thread_ts: '123.45' },
+    actions: [{ action_id: 'bob_agent_verification', value: 'Check the test order.' }] };
+  expect((await interact(input)).res.status).toHaveBeenCalledWith(200);
+  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', '怎么验证',
+    [{ type: 'section', text: { type: 'plain_text', text: 'Check the test order.' } }], '123.45');
+  expect((await interact({ ...input, channel: { id: 'COTHER' } })).res.status).toHaveBeenCalledWith(403);
+  expect(postEphemeralMessage).toHaveBeenCalledTimes(1);
 });

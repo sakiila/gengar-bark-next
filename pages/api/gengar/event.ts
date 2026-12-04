@@ -14,6 +14,7 @@ import { forwardPetMatchLinkShared } from '@/lib/events-handlers/pet-match-link-
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getMentionJob, getPilotConfig } from '@/lib/bob-agent/intake';
 import { enqueueMention } from '@/lib/bob-agent/queue';
+import { ensureCard } from '@/lib/bob-agent/card';
 
 // Slack signs the exact JSON bytes, including whitespace and escaped characters.
 export const config = { api: { bodyParser: false } };
@@ -77,8 +78,16 @@ export default async function handler(
         req.body.event.channel === pilot.channel) {
       if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
       const job = getMentionJob(req.body, pilot);
-      if (job) await enqueueMention(job);
-      return res.status(200).end();
+      const queued = job && await enqueueMention(job);
+      res.status(200).end();
+      if (queued && job) {
+        try {
+          await ensureCard(job);
+        } catch {
+          log.warn('Could not show Gengar queued card');
+        }
+      }
+      return;
     }
 
     if (!verifyRequest(req)) {
