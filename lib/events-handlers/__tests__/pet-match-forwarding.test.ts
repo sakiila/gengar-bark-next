@@ -154,7 +154,7 @@ describe('Bob private-channel pilot', () => {
 
   test('records a signed mention before acknowledging it', async () => {
     expect((await send(event)).response.statusCode).toBe(200);
-    expect(enqueueMention).toHaveBeenCalledWith({ id: 'Ev123', channel: 'CTEST',
+    expect(enqueueMention).toHaveBeenCalledWith({ id: 'Ev123', channel: 'CTEST', requester: 'UOTHER',
       threadTs: '110.999', messageTs: '123.456', text: event.event.text });
     expect(monitorUserMessages).not.toHaveBeenCalled();
   });

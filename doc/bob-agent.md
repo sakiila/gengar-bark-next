@@ -2,6 +2,8 @@
 
 Gengar accepts new human messages mentioning the configured user in one private Slack channel. The local worker polls an authenticated endpoint, investigates with Codex and returns a draft. Gengar opens a DM to the configured user and includes the original message link.
 
+Gengar also shows the AI reply to the requester as an ephemeral reply. For mentions posted in an existing thread, the reply appears in that thread. For top-level mentions, it appears in the channel with a link to the mention. Slack only shows ephemeral messages while the requester is active. The owner's direct message remains available for follow-up.
+
 ## Gengar configuration
 
 1. Set `BOB_AGENT_TEAM_ID`, `BOB_AGENT_CHANNEL_ID`, `BOB_AGENT_USER_ID` and `BOB_AGENT_WORKER_TOKEN` in the Gengar server environment. Generate a random token of at least 32 characters and share it only with the worker. Leaving these settings blank disables the pilot.

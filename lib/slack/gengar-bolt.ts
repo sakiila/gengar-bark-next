@@ -563,18 +563,21 @@ export async function updateView(viewId: string, view: any) {
  * @param userId - User ID who will see the message
  * @param text - Message text
  * @param blocks - Optional message blocks
+ * @param threadTs - Optional timestamp of an existing thread's parent
  */
 export async function postEphemeralMessage(
   channel: string,
   userId: string,
   text: string,
-  blocks?: any[]
+  blocks?: any[],
+  threadTs?: string
 ) {
   try {
     const params: any = {
       channel,
       user: userId,
       text,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     };
     if (blocks) {
       params.blocks = blocks;
