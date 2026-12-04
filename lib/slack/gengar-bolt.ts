@@ -155,6 +155,26 @@ export async function getThreadReplies(channel: string, ts: string) {
   }
 }
 
+export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[]) {
+  const conversation = await botClient.conversations.open({ users: user });
+  const channel = conversation.channel?.id;
+  if (!channel?.startsWith('D')) throw new Error('Slack did not return a direct conversation');
+
+  return botClient.chat.postMessage({
+    channel,
+    text: 'Gengar 调查结果',
+    unfurl_links: false,
+    unfurl_media: false,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `<${sourceUrl}|查看原 Slack 消息>` } },
+      ...sections.map((text) => ({
+        type: 'section' as const,
+        text: { type: 'plain_text' as const, text },
+      })),
+    ],
+  });
+}
+
 /**
  * Reply to a thread
  * @param channel - Channel ID

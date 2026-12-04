@@ -11,6 +11,9 @@ import { userChange } from '@/lib/events-handlers/user-change';
 import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
 import mcpAppHomeOpened from '@/lib/events-handlers/mcp-app-home-opened';
 import { forwardPetMatchLinkShared } from '@/lib/events-handlers/pet-match-link-shared';
+import { verifySlackEvent } from '@/lib/slack/verify-event';
+import { getMentionJob, getPilotConfig } from '@/lib/bob-agent/intake';
+import { enqueueMention } from '@/lib/bob-agent/queue';
 
 // Slack signs the exact JSON bytes, including whitespace and escaped characters.
 export const config = { api: { bodyParser: false } };
@@ -67,6 +70,15 @@ export default async function handler(
       const status = await forwardPetMatchLinkShared(rawBody, req.headers);
       if (status !== 200) log.warn('Pet Match event relay failed', { status });
       return res.status(status).end();
+    }
+
+    const pilot = getPilotConfig();
+    if (pilot && type === 'event_callback' && req.body.event?.type === 'message' &&
+        req.body.event.channel === pilot.channel) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      const job = getMentionJob(req.body, pilot);
+      if (job) await enqueueMention(job);
+      return res.status(200).end();
     }
 
     if (!verifyRequest(req)) {
