@@ -14,8 +14,22 @@ export const progressLabels = {
 };
 export type Progress = keyof typeof progressLabels;
 
-function statusBlock(job: MentionJob, text: string) {
-  return { type: 'section', block_id: `bob_agent_status_${job.id}`, text: { type: 'plain_text', text } };
+function statusBlock(job: MentionJob, emoji: string, label: string) {
+  return { type: 'section', block_id: `bob_agent_status_${job.id}`, text: { type: 'mrkdwn', text: `${emoji} *${label}*` } };
+}
+
+export function formatCardAnswer(answer: string) {
+  const escaped = answer.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const text = escaped.length <= 3000
+    ? { type: 'mrkdwn', text: escaped, verbatim: true }
+    : { type: 'plain_text', text: answer };
+  return { text, fallback: escaped };
+}
+
+export function readCardAnswer(value: { type?: string; text?: unknown } | undefined) {
+  if (typeof value?.text !== 'string') return undefined;
+  if (value.type !== 'mrkdwn') return value.text;
+  return value.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
 export async function ensureCard(job: MentionJob): Promise<string | undefined> {
@@ -36,8 +50,8 @@ export async function ensureCard(job: MentionJob): Promise<string | undefined> {
         } catch {
           console.warn('[bob-agent] Could not react to mention');
         }
-        const queued = '👀 收到，排队中。';
-        const posted = await postBlockMessage(job.channel, job.threadTs, [statusBlock(job, queued)], queued);
+        const queued = '收到，排队中。';
+        const posted = await postBlockMessage(job.channel, job.threadTs, [statusBlock(job, '👀', queued)], `👀 ${queued}`);
         ts = posted.ts;
       }
       if (ts && await saveCard(job.id, lease, ts)) return ts;
@@ -52,8 +66,12 @@ export async function updateProgress(job: MentionJob, stage: Progress) {
   const ts = await ensureCard(job);
   if (!ts) return;
   const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - Number(job.messageTs)));
-  const text = `🔍 ${progressLabels[stage]} · 已用时 ${elapsed} 秒`;
-  await updateBlockMessage(job.channel, ts, [statusBlock(job, text)], text);
+  const label = progressLabels[stage];
+  const timing = `已用时 ${elapsed} 秒`;
+  await updateBlockMessage(job.channel, ts, [
+    statusBlock(job, '🔍', label),
+    { type: 'context', elements: [{ type: 'plain_text', text: timing }] },
+  ], `🔍 ${label} · ${timing}`);
 }
 
 export function requestedPrReview(text: string): string | undefined {
