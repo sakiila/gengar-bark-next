@@ -1,20 +1,24 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/bob-agent';
-import { completeMention, markPublication, storeDraft } from './queue';
+import { completeMention, getLeasedMention, markPublication, storeDraft } from './queue';
+import { ensureCard, updateProgress } from './card';
 import { saveHandoff } from './handoff';
-import { postBlockMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { updateBlockMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
-jest.mock('./queue', () => ({ claimMention: jest.fn(), completeMention: jest.fn(), markPublication: jest.fn(), storeDraft: jest.fn() }));
+jest.mock('./queue', () => ({
+  claimMention: jest.fn(), completeMention: jest.fn(), getLeasedMention: jest.fn(), markPublication: jest.fn(), storeDraft: jest.fn(),
+}));
+jest.mock('./card', () => ({ ...jest.requireActual('./card'), ensureCard: jest.fn(), updateProgress: jest.fn() }));
 jest.mock('./handoff', () => ({
   answerBlockId: 'bob_agent_answer', threadHandoffAction: 'bob_agent_thread_handoff', saveHandoff: jest.fn(),
 }));
 jest.mock('@/lib/slack/gengar-bolt', () => ({
-  getThreadReplies: jest.fn(), postBlockMessage: jest.fn(), sendInvestigationDm: jest.fn(),
+  getThreadReplies: jest.fn(), updateBlockMessage: jest.fn(), sendInvestigationDm: jest.fn(),
 }));
 
 const token = 'test-only-worker-token'.repeat(2);
 const draft = { status: 'draft' as const, findings: 'Found the code path', reply: 'I traced the code path',
-  requesterReply: 'I found where it is handled' };
+  requesterReply: 'I found where it is handled', verification: 'Open the test order and confirm its status.' };
 const submission = { action: 'finish', id: 'EvTest', lease: 'a'.repeat(36), draft };
 const job = { id: 'EvTest', channel: 'CTEST', requester: 'UREQUESTER', threadTs: '123.45', messageTs: '123.46', text: 'Test' };
 const saved = { job, draft, dmSent: false, threadSent: false };
@@ -33,6 +37,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   Object.assign(process.env, config);
   jest.mocked(storeDraft).mockResolvedValue(saved);
+  jest.mocked(ensureCard).mockResolvedValue('123.49');
 });
 
 afterEach(() => {
@@ -53,26 +58,45 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', 'https://app.slack.com/archives/CTEST/p12346',
     ['调查结论\nFound the code path', '回复草稿\nI traced the code path']);
   expect(saveHandoff).toHaveBeenCalledWith(job, 'I found where it is handled');
-  expect(postBlockMessage).toHaveBeenCalledWith('CTEST', '123.45',
+  expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49',
     expect.arrayContaining([
       { type: 'section', block_id: 'bob_agent_answer', text: { type: 'plain_text', text: 'I found where it is handled' } },
       { type: 'actions', elements: [
         { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.46:123.45' },
+        { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, action_id: 'bob_agent_verification', value: draft.verification },
       ] },
     ]),
     'I found where it is handled');
   expect(completeMention).toHaveBeenCalledWith(job.id, submission.lease);
 });
 
-test('starts a regular thread for a top-level mention', async () => {
-  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, job: { ...job, threadTs: job.messageTs } });
+test('edits the existing card and offers GitHub review for a requested PR review', async () => {
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved,
+    job: { ...job, text: '请看这个 PR：https://github.com/MoeGolibrary/moego/pull/42' } });
   expect(await finish(submission)).toBe(204);
-  expect(postBlockMessage).toHaveBeenCalledWith('CTEST', job.messageTs,
-    expect.arrayContaining([expect.objectContaining({ type: 'context' })]), 'I found where it is handled');
+  expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
+    expect.objectContaining({ type: 'section' }),
+    expect.objectContaining({ elements: [
+      expect.objectContaining({ action_id: 'bob_agent_thread_handoff' }),
+      { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_review_link',
+        url: 'https://github.com/MoeGolibrary/moego/pull/42/files' },
+    ] }),
+  ], 'I found where it is handled');
+});
+
+test('accepts progress only for the current pilot lease and a known stage', async () => {
+  const progress = { ...submission, action: 'progress', stage: 'code' };
+  jest.mocked(getLeasedMention).mockResolvedValueOnce(job);
+  expect(await finish(progress)).toBe(204);
+  expect(updateProgress).toHaveBeenCalledWith(job, 'code');
+  expect(await finish({ ...progress, stage: 'say anything' })).toBe(400);
+  jest.mocked(getLeasedMention).mockResolvedValueOnce(null);
+  expect(await finish(progress)).toBe(409);
+  expect(updateProgress).toHaveBeenCalledTimes(1);
 });
 
 test('retries a failed thread publication without resending the owner DM', async () => {
-  jest.mocked(postBlockMessage).mockRejectedValueOnce(new Error('Slack unavailable'));
+  jest.mocked(updateBlockMessage).mockRejectedValueOnce(new Error('Slack unavailable'));
   expect(await finish(submission)).toBe(503);
   expect(markPublication).toHaveBeenCalledWith(job.id, submission.lease, 'dmSent');
   expect(completeMention).not.toHaveBeenCalled();

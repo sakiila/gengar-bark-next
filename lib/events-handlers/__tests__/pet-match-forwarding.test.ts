@@ -4,6 +4,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/event';
 import emojiChanged from '@/lib/events-handlers/emoji-changed';
 import { enqueueMention } from '@/lib/bob-agent/queue';
+import { ensureCard } from '@/lib/bob-agent/card';
 import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
 
 jest.mock('@/lib/slack/slack', () => ({ verifyRequest: jest.fn(() => ({ status: true })) }));
@@ -18,6 +19,7 @@ jest.mock('@/lib/events-handlers/message-monitor', () => ({ monitorUserMessages:
 jest.mock('@/lib/events-handlers/mcp-app-home-opened', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/lib/utils/logger', () => ({ logger: { scope: () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }) } }));
 jest.mock('@/lib/bob-agent/queue', () => ({ enqueueMention: jest.fn() }));
+jest.mock('@/lib/bob-agent/card', () => ({ ensureCard: jest.fn() }));
 
 const SECRET = 'test-pet-match-signing-secret';
 const originalFetch = global.fetch;
@@ -144,7 +146,10 @@ describe('Bob private-channel pilot', () => {
     text: '<@UBOB> 请调查预约保存失败的原因', ts: '123.456', thread_ts: '110.999',
   } };
 
-  beforeEach(() => Object.assign(process.env, values));
+  beforeEach(() => {
+    Object.assign(process.env, values);
+    jest.mocked(enqueueMention).mockResolvedValue(true);
+  });
   afterEach(() => {
     for (const key of Object.keys(values)) {
       if (original[key] === undefined) delete process.env[key];
@@ -157,6 +162,13 @@ describe('Bob private-channel pilot', () => {
     expect(enqueueMention).toHaveBeenCalledWith({ id: 'Ev123', channel: 'CTEST', requester: 'UOTHER',
       threadTs: '110.999', messageTs: '123.456', text: event.event.text });
     expect(monitorUserMessages).not.toHaveBeenCalled();
+    expect(ensureCard).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not create another card for a repeated Slack event', async () => {
+    jest.mocked(enqueueMention).mockResolvedValueOnce(false);
+    expect((await send(event)).response.statusCode).toBe(200);
+    expect(ensureCard).not.toHaveBeenCalled();
   });
 
   test('rejects a forged callback before enqueue', async () => {

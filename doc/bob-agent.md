@@ -2,9 +2,11 @@
 
 Gengar accepts new human messages mentioning the configured user in one private Slack channel. The local worker polls an authenticated endpoint, investigates with Codex and returns a draft. Gengar opens a DM to the configured user and includes the original message link.
 
-Gengar posts the short AI answer to a regular thread that members of the pilot channel can reopen. Top-level mentions start a new thread. Mentions already in a thread keep its parent. The full investigation and owner draft go to the owner's direct message.
+Gengar reacts with 👀 and posts one card to the mention's thread. The card moves from queued to running, reports observed worker progress and elapsed time, then becomes the short AI answer. Top-level mentions start a new thread. Mentions already in a thread keep its parent. The full investigation and owner draft go to the owner's direct message.
 
 The 转人工 button forwards the original mention, the visible AI answer, and the thread link to the configured owner. Members can click the button and see a private confirmation. Gengar keeps a delivery marker to prevent duplicate DMs. After the original snapshot expires, Gengar reads the original from the Slack thread. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
+
+For a request to review one GitHub PR, 直接 A opens its GitHub review page. GitHub controls who can submit the approval. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
 
 ## Gengar configuration
 

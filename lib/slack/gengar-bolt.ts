@@ -93,6 +93,18 @@ export async function postBlockMessage(channel: string, thread_ts: string, block
   } : {}) });
 }
 
+export async function updateBlockMessage(channel: string, ts: string, blocks: any[], text: string) {
+  return botClient.chat.update({ channel, ts, blocks, text });
+}
+
+export async function acknowledgeMention(channel: string, timestamp: string) {
+  try {
+    await botClient.reactions.add({ channel, timestamp, name: 'eyes' });
+  } catch (error) {
+    if ((error as { data?: { error?: string } }).data?.error !== 'already_reacted') throw error;
+  }
+}
+
 /**
  * Look up user by email
  * @param email - Email address
