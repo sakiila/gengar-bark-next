@@ -68,11 +68,15 @@ test('rejects clicks outside the pilot channel', async () => {
   expect(handleHandoff).not.toHaveBeenCalled();
 });
 
-test('passes the thread source from a signed public reply click', async () => {
+test.each(['section', 'layout'])('passes the thread source from a signed %s reply click', async (type) => {
+  const text = { type: 'mrkdwn', text: 'Short &lt;answer&gt; &amp;lt;' };
+  const answer = type === 'layout'
+    ? { type, rows: [{ items: [{ block: { type: 'section', text } }] }] }
+    : { type, text };
   const input = { ...click, user: { id: 'UOTHER' },
     actions: [{ action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.47:123.45' }],
     message: { thread_ts: '123.45', blocks: [
-      { block_id: 'bob_agent_answer', text: { type: 'mrkdwn', text: 'Short &lt;answer&gt; &amp;lt;' } },
+      { ...answer, block_id: 'bob_agent_answer' },
     ] },
   };
   expect((await interact(input)).res.status).toHaveBeenCalledWith(200);

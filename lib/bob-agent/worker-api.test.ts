@@ -60,8 +60,10 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(saveHandoff).toHaveBeenCalledWith(job, 'I found where it is handled');
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49',
     expect.arrayContaining([
-      { type: 'section', block_id: 'bob_agent_answer', text: { type: 'mrkdwn', text: 'I found where it is handled', verbatim: true } },
-      { type: 'divider' },
+      expect.objectContaining({
+        type: 'layout', block_id: 'bob_agent_answer', grid_lines: 'outer',
+        rows: [{ items: [{ block: { type: 'section', text: { type: 'mrkdwn', text: 'I found where it is handled', verbatim: true } } }] }],
+      }),
       { type: 'actions', elements: [
         { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.46:123.45' },
         { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, style: 'primary',
@@ -78,8 +80,7 @@ test('edits the existing card with one-click approval for the pinned PR revision
     job: { ...job, text: '请看这个 PR：https://github.com/MoeGolibrary/moego/pull/42' }, draft: { ...draft, approvalSnapshot } });
   expect(await finish(submission)).toBe(204);
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
-    expect.objectContaining({ type: 'section' }),
-    { type: 'divider' },
+    expect.objectContaining({ type: 'layout', grid_lines: 'outer' }),
     expect.objectContaining({ elements: [
       expect.objectContaining({ action_id: 'bob_agent_thread_handoff' }),
       { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_one_click_approval',
@@ -95,8 +96,7 @@ test('does not offer one-click approval without a snapshot for the same PR', asy
   });
   expect(await finish(submission)).toBe(204);
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
-    expect.objectContaining({ type: 'section' }),
-    { type: 'divider' },
+    expect.objectContaining({ type: 'layout', grid_lines: 'outer' }),
     expect.objectContaining({ elements: [expect.objectContaining({ action_id: 'bob_agent_thread_handoff' })] }),
   ], 'I found where it is handled');
 });
@@ -108,7 +108,9 @@ test('keeps code readable while escaping Slack control syntax in the public answ
   expect(saveHandoff).toHaveBeenCalledWith(job, answer);
   const escaped = '检查 `status`、&lt;@UOTHER&gt; 和 &amp;lt;';
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', expect.arrayContaining([
-    { type: 'section', block_id: 'bob_agent_answer', text: { type: 'mrkdwn', text: escaped, verbatim: true } },
+    expect.objectContaining({ type: 'layout', block_id: 'bob_agent_answer',
+      fallback: [{ type: 'section', text: { type: 'mrkdwn', text: escaped, verbatim: true } }],
+    }),
   ]), escaped);
 });
 

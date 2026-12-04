@@ -3,7 +3,7 @@ import mcpActionsHandler from './mcp-actions';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
-import { readCardAnswer, verificationAction } from '@/lib/bob-agent/card';
+import { readCardAnswerBlock, verificationAction } from '@/lib/bob-agent/card';
 import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
 import { approvalAction, confirmApproval, confirmApprovalAction, isApprovalSnapshot, oneClickApprovalAction,
   queueOneClickApproval, sendApprovalFeedback } from '@/lib/bob-agent/approval';
@@ -99,7 +99,7 @@ export default async function handler(
       if (!action) return res.status(403).end();
       const [, id, messageTs, threadTs] = action;
       const blocks = payload.message?.blocks;
-      const answer = Array.isArray(blocks) ? readCardAnswer(blocks.find(block => block?.block_id === answerBlockId)?.text) : undefined;
+      const answer = Array.isArray(blocks) ? readCardAnswerBlock(blocks.find(block => block?.block_id === answerBlockId)) : undefined;
       const source = isThread && answer !== undefined ? { messageTs, threadTs, answer } : undefined;
       if (isThread && (!source || !source.answer.trim() || source.answer.length > 1500 ||
         (payload.message?.thread_ts && payload.message.thread_ts !== threadTs))) return res.status(403).end();

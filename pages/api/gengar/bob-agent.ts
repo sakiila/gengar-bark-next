@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
-import { ensureCard, formatCardAnswer, progressLabels, requestedPrReview, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
+import { ensureCard, progressLabels, requestedPrReview, resultCard, updateProgress, verificationAction, type Progress } from '@/lib/bob-agent/card';
 import { claimApproval, finishApproval, isApprovalResult, isApprovalSnapshot, oneClickApprovalAction, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
 import { getThreadReplies, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
@@ -111,12 +111,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           ? { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, style: 'primary',
             action_id: verificationAction, value: verification }
           : null;
-      const formatted = formatCardAnswer(answer);
-      await updateBlockMessage(pilot.channel, cardTs, [
-        { type: 'section', block_id: answerBlockId, text: formatted.text },
-        { type: 'divider' },
-        { type: 'actions', elements: secondary ? [...buttons, secondary] : buttons },
-      ], formatted.fallback);
+      const card = resultCard(answerBlockId, answer, secondary ? [...buttons, secondary] : buttons);
+      await updateBlockMessage(pilot.channel, cardTs, card.blocks, card.text);
       await markPublication(id, lease, 'threadSent');
     }
     await completeMention(id, lease);
