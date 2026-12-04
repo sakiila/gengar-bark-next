@@ -60,10 +60,12 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(saveHandoff).toHaveBeenCalledWith(job, 'I found where it is handled');
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49',
     expect.arrayContaining([
-      { type: 'section', block_id: 'bob_agent_answer', text: { type: 'plain_text', text: 'I found where it is handled' } },
+      { type: 'section', block_id: 'bob_agent_answer', text: { type: 'mrkdwn', text: 'I found where it is handled', verbatim: true } },
+      { type: 'divider' },
       { type: 'actions', elements: [
         { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_thread_handoff', value: 'EvTest:123.46:123.45' },
-        { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, action_id: 'bob_agent_verification', value: draft.verification },
+        { type: 'button', text: { type: 'plain_text', text: '怎么验证' }, style: 'primary',
+          action_id: 'bob_agent_verification', value: draft.verification },
       ] },
     ]),
     'I found where it is handled');
@@ -77,6 +79,7 @@ test('edits the existing card with one-click approval for the pinned PR revision
   expect(await finish(submission)).toBe(204);
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
     expect.objectContaining({ type: 'section' }),
+    { type: 'divider' },
     expect.objectContaining({ elements: [
       expect.objectContaining({ action_id: 'bob_agent_thread_handoff' }),
       { type: 'button', text: { type: 'plain_text', text: '直接 A' }, action_id: 'bob_agent_one_click_approval',
@@ -93,8 +96,20 @@ test('does not offer one-click approval without a snapshot for the same PR', asy
   expect(await finish(submission)).toBe(204);
   expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', [
     expect.objectContaining({ type: 'section' }),
+    { type: 'divider' },
     expect.objectContaining({ elements: [expect.objectContaining({ action_id: 'bob_agent_thread_handoff' })] }),
   ], 'I found where it is handled');
+});
+
+test('keeps code readable while escaping Slack control syntax in the public answer', async () => {
+  const answer = '检查 `status`、<@UOTHER> 和 &lt;';
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, draft: { ...draft, requesterReply: answer } });
+  expect(await finish(submission)).toBe(204);
+  expect(saveHandoff).toHaveBeenCalledWith(job, answer);
+  const escaped = '检查 `status`、&lt;@UOTHER&gt; 和 &amp;lt;';
+  expect(updateBlockMessage).toHaveBeenCalledWith('CTEST', '123.49', expect.arrayContaining([
+    { type: 'section', block_id: 'bob_agent_answer', text: { type: 'mrkdwn', text: escaped, verbatim: true } },
+  ]), escaped);
 });
 
 test('accepts progress only for the current pilot lease and a known stage', async () => {

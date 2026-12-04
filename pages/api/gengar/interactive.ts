@@ -3,7 +3,7 @@ import mcpActionsHandler from './mcp-actions';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
-import { verificationAction } from '@/lib/bob-agent/card';
+import { readCardAnswer, verificationAction } from '@/lib/bob-agent/card';
 import { postEphemeralMessage } from '@/lib/slack/gengar-bolt';
 import { approvalAction, confirmApproval, confirmApprovalAction, isApprovalSnapshot, oneClickApprovalAction,
   queueOneClickApproval, sendApprovalFeedback } from '@/lib/bob-agent/approval';
@@ -99,12 +99,13 @@ export default async function handler(
       if (!action) return res.status(403).end();
       const [, id, messageTs, threadTs] = action;
       const blocks = payload.message?.blocks;
-      const answer = Array.isArray(blocks) ? blocks.find(block => block?.block_id === answerBlockId)?.text?.text : undefined;
-      if (isThread && (typeof answer !== 'string' || !answer.trim() || answer.length > 1500 ||
+      const answer = Array.isArray(blocks) ? readCardAnswer(blocks.find(block => block?.block_id === answerBlockId)?.text) : undefined;
+      const source = isThread && answer !== undefined ? { messageTs, threadTs, answer } : undefined;
+      if (isThread && (!source || !source.answer.trim() || source.answer.length > 1500 ||
         (payload.message?.thread_ts && payload.message.thread_ts !== threadTs))) return res.status(403).end();
       res.status(200).end();
       try {
-        if (isThread) await handleHandoff(id, pilot.channel, requester, pilot.user, { messageTs, threadTs, answer });
+        if (source) await handleHandoff(id, pilot.channel, requester, pilot.user, source);
         else await handleHandoff(id, pilot.channel, requester, pilot.user);
       } catch {
         console.error('[bob-agent] Could not process handoff');
