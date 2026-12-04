@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import { redis } from '@/lib/upstash/upstash';
+import type { MentionJob } from './intake';
+
+export interface Draft {
+  status: 'draft' | 'ignored' | 'failed';
+  findings: string;
+  reply: string;
+}
+
+const prefix = 'gengar:bob-agent:v1:';
+const ready = prefix + 'ready';
+const jobKey = (id: string) => prefix + id;
+const retention = 24 * 60 * 60;
+const leaseMs = 10 * 60 * 1000;
+
+export async function enqueueMention(job: MentionJob) {
+  await redis.eval(`
+    if redis.call('EXISTS', KEYS[1]) == 0 then
+      redis.call('HSET', KEYS[1], 'job', ARGV[1])
+      redis.call('EXPIRE', KEYS[1], ARGV[2])
+      redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+    end
+    return 1
+  `, [jobKey(job.id), ready], [JSON.stringify(job), retention, Date.now(), job.id]);
+}
+
+export async function claimMention() {
+  const now = Date.now();
+  const lease = randomUUID();
+  const [job, result] = await redis.eval<string[], string[]>(`
+    local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 64)
+    for _, id in ipairs(ids) do
+      local key = ARGV[2] .. id
+      local job = redis.call('HGET', key, 'job')
+      if not job then
+        redis.call('ZREM', KEYS[1], id)
+      else
+        redis.call('HSET', key, 'lease', ARGV[3])
+        redis.call('ZADD', KEYS[1], ARGV[4], id)
+        return {job, redis.call('HGET', key, 'result') or ''}
+      end
+    end
+    return {}
+  `, [ready], [String(now), prefix, lease, String(now + leaseMs)]);
+  if (!job) return null;
+  // Upstash can automatically deserialize JSON nested in an EVAL response.
+  return { job: (typeof job === 'string' ? JSON.parse(job) : job) as MentionJob,
+    result: result ? (typeof result === 'string' ? JSON.parse(result) : result) as Draft : null, lease };
+}
+
+export async function storeDraft(id: string, lease: string, draft: Draft) {
+  const result = await redis.eval(`
+    if redis.call('HGET', KEYS[1], 'lease') ~= ARGV[1] then return {} end
+    local job = redis.call('HGET', KEYS[1], 'job')
+    if not job or redis.call('HGET', KEYS[1], 'sending') == ARGV[1] then return {} end
+    redis.call('HSETNX', KEYS[1], 'result', ARGV[2])
+    redis.call('HSET', KEYS[1], 'sending', ARGV[1])
+    return {job, redis.call('HGET', KEYS[1], 'result')}
+  `, [jobKey(id)], [lease, JSON.stringify(draft)]) as [MentionJob | string, Draft | string] | [];
+  if (!result.length) return null;
+  const [job, saved] = result;
+  return { job: typeof job === 'string' ? JSON.parse(job) as MentionJob : job,
+    draft: typeof saved === 'string' ? JSON.parse(saved) as Draft : saved };
+}
+
+export async function completeMention(id: string, lease: string) {
+  await redis.eval(`
+    if redis.call('HGET', KEYS[1], 'lease') == ARGV[1] then
+      redis.call('HDEL', KEYS[1], 'job', 'result', 'lease', 'sending')
+      redis.call('HSET', KEYS[1], 'done', '1')
+      redis.call('ZREM', KEYS[2], ARGV[2])
+    end
+    return 1
+  `, [jobKey(id), ready], [lease, id]);
+}

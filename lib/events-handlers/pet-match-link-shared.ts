@@ -1,16 +1,11 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import { verifySlackEvent } from '@/lib/slack/verify-event';
 
 /** Forward the original Slack bytes so the game can verify the same signature. */
 export async function forwardPetMatchLinkShared(rawBody: string, headers: IncomingHttpHeaders): Promise<number> {
-  const secret = process.env.SLACK_SIGNING_SECRET;
+  if (!verifySlackEvent(rawBody, headers)) return 403;
   const timestamp = headers['x-slack-request-timestamp'];
   const signature = headers['x-slack-signature'];
-  if (!secret || typeof timestamp !== 'string' || !/^\d+$/.test(timestamp) || typeof signature !== 'string') return 403;
-  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return 403;
-  const expected = Buffer.from(`v0=${createHmac('sha256', secret).update(`v0:${timestamp}:${rawBody}`).digest('hex')}`);
-  const actual = Buffer.from(signature);
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return 403;
 
   const payload = JSON.parse(rawBody);
   const links: { url?: string }[] = Array.isArray(payload.event?.links) ? payload.event.links : [];
@@ -27,7 +22,7 @@ export async function forwardPetMatchLinkShared(rawBody: string, headers: Incomi
   const response = await fetch('https://star.baobo.me/api/slack/events', {
     method: 'POST',
     redirect: 'error',
-    headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature },
+    headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': String(timestamp), 'x-slack-signature': String(signature) },
     body: rawBody,
     signal: AbortSignal.timeout(2000),
   });

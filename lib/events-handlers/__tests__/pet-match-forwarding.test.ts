@@ -3,6 +3,8 @@ import { Readable } from 'node:stream';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/event';
 import emojiChanged from '@/lib/events-handlers/emoji-changed';
+import { enqueueMention } from '@/lib/bob-agent/queue';
+import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
 
 jest.mock('@/lib/slack/slack', () => ({ verifyRequest: jest.fn(() => ({ status: true })) }));
 jest.mock('@/lib/events-handlers/emoji-changed', () => ({ __esModule: true, default: jest.fn() }));
@@ -15,6 +17,7 @@ jest.mock('@/lib/events-handlers/user-change', () => ({ userChange: jest.fn() })
 jest.mock('@/lib/events-handlers/message-monitor', () => ({ monitorUserMessages: jest.fn() }));
 jest.mock('@/lib/events-handlers/mcp-app-home-opened', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/lib/utils/logger', () => ({ logger: { scope: () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }) } }));
+jest.mock('@/lib/bob-agent/queue', () => ({ enqueueMention: jest.fn() }));
 
 const SECRET = 'test-pet-match-signing-secret';
 const originalFetch = global.fetch;
@@ -128,4 +131,55 @@ test('keeps URL verification on the original callback', async () => {
   const { response } = await send({ type: 'url_verification', challenge: 'relay-check' });
   expect(response.json).toHaveBeenCalledWith({ challenge: 'relay-check' });
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+describe('Bob private-channel pilot', () => {
+  const values = {
+    BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
+    BOB_AGENT_USER_ID: 'UBOB', BOB_AGENT_WORKER_TOKEN: 'x'.repeat(32),
+  };
+  const original = { ...process.env };
+  const event = { type: 'event_callback', team_id: 'TTEST', event_id: 'Ev123', event: {
+    type: 'message', channel_type: 'group', channel: 'CTEST', user: 'UOTHER',
+    text: '<@UBOB> 请调查预约保存失败的原因', ts: '123.456', thread_ts: '110.999',
+  } };
+
+  beforeEach(() => Object.assign(process.env, values));
+  afterEach(() => {
+    for (const key of Object.keys(values)) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+  });
+
+  test('records a signed mention before acknowledging it', async () => {
+    expect((await send(event)).response.statusCode).toBe(200);
+    expect(enqueueMention).toHaveBeenCalledWith({ id: 'Ev123', channel: 'CTEST',
+      threadTs: '110.999', messageTs: '123.456', text: event.event.text });
+    expect(monitorUserMessages).not.toHaveBeenCalled();
+  });
+
+  test('rejects a forged callback before enqueue', async () => {
+    expect((await send(event, { 'x-slack-signature': 'v0=' + 'a'.repeat(64) })).response.statusCode).toBe(403);
+    expect(enqueueMention).not.toHaveBeenCalled();
+  });
+
+  test('lets Bob explicitly invoke the pilot by mentioning himself in the test channel', async () => {
+    expect((await send({ ...event, event: { ...event.event, user: 'UBOB' } })).response.statusCode).toBe(200);
+    expect(enqueueMention).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    { channel: 'COTHER' }, { bot_id: 'BOTHER' }, { subtype: 'message_changed' },
+    { text: '&gt; <@UBOB> 请调查问题' }, { text: 'fyi <@UBOB>' }, { text: '<@UBOB>' },
+  ])('skips ineligible messages (%j)', async (patch) => {
+    await send({ ...event, event: { ...event.event, ...patch } });
+    expect(enqueueMention).not.toHaveBeenCalled();
+  });
+
+  test('leaves a failed enqueue eligible for Slack retry', async () => {
+    jest.mocked(enqueueMention).mockRejectedValueOnce(new Error('Redis unavailable'));
+    expect((await send(event)).response.statusCode).toBe(500);
+    expect((await send(event)).response.statusCode).toBe(200);
+  });
 });

@@ -69,6 +69,7 @@ settings:
     request_url: https://gengar-bark-next.vercel.app/api/event
     bot_events:
       - app_mention
+      - message.groups
       - channel_archive
       - channel_created
       - emoji_changed

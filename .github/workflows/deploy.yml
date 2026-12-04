@@ -119,11 +119,15 @@ jobs:
         env:
           GHCR_USERNAME: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOB_AGENT_TEAM_ID: ${{ secrets.BOB_AGENT_TEAM_ID }}
+          BOB_AGENT_CHANNEL_ID: ${{ secrets.BOB_AGENT_CHANNEL_ID }}
+          BOB_AGENT_USER_ID: ${{ secrets.BOB_AGENT_USER_ID }}
+          BOB_AGENT_WORKER_TOKEN: ${{ secrets.BOB_AGENT_WORKER_TOKEN }}
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.HOST_USERNAME }}
           key: ${{ secrets.HOST_SSHKEY }}
-          envs: GHCR_USERNAME,GHCR_TOKEN
+          envs: GHCR_USERNAME,GHCR_TOKEN,BOB_AGENT_TEAM_ID,BOB_AGENT_CHANNEL_ID,BOB_AGENT_USER_ID,BOB_AGENT_WORKER_TOKEN
           script: |
             set -e
 
@@ -152,6 +156,10 @@ jobs:
             docker run -d \
               --name gengar-bark \
               -e ANTIGRAVITY_RESET_SLACK_CHANNEL=C08JV0RLR6J \
+              -e BOB_AGENT_TEAM_ID \
+              -e BOB_AGENT_CHANNEL_ID \
+              -e BOB_AGENT_USER_ID \
+              -e BOB_AGENT_WORKER_TOKEN \
               --restart unless-stopped \
               -p 127.0.0.1:3001:3000 \
               --memory="1g" \
