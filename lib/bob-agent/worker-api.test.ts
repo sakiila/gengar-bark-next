@@ -1,9 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/bob-agent';
 import { completeMention, storeDraft } from './queue';
+import { saveHandoff } from './handoff';
 import { postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 
 jest.mock('./queue', () => ({ claimMention: jest.fn(), completeMention: jest.fn(), storeDraft: jest.fn() }));
+jest.mock('./handoff', () => ({ handoffAction: 'bob_agent_handoff', saveHandoff: jest.fn() }));
 jest.mock('@/lib/slack/gengar-bolt', () => ({
   getThreadReplies: jest.fn(), postEphemeralMessage: jest.fn(), sendInvestigationDm: jest.fn(),
 }));
@@ -47,8 +49,14 @@ test('delivers the saved draft to the configured person, regardless of caller-su
   expect(await finish({ ...submission, user: 'UOTHER', channel: 'COTHER' })).toBe(204);
   expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', 'https://app.slack.com/archives/CTEST/p12346',
     ['调查结论\nFound the code path', '回复草稿\nI traced the code path']);
-  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', '🤖 Gengar · AI 回复',
-    expect.arrayContaining([expect.objectContaining({ text: { type: 'plain_text', text: '🤖 Gengar · AI 回复\nI found where it is handled' } })]),
+  expect(saveHandoff).toHaveBeenCalledWith(job, 'I found where it is handled');
+  expect(postEphemeralMessage).toHaveBeenCalledWith('CTEST', 'UREQUESTER', 'I found where it is handled',
+    expect.arrayContaining([
+      { type: 'section', text: { type: 'plain_text', text: 'I found where it is handled' } },
+      { type: 'actions', elements: [
+        { type: 'button', text: { type: 'plain_text', text: '转人工' }, action_id: 'bob_agent_handoff', value: 'EvTest' },
+      ] },
+    ]),
     '123.45');
   expect(completeMention).toHaveBeenCalledWith(job.id, submission.lease);
 });

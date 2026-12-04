@@ -175,6 +175,42 @@ export async function sendInvestigationDm(user: string, sourceUrl: string, secti
   });
 }
 
+export async function sendHandoffDm(user: string, originalUrl: string, threadUrl: string, original: string, answer: string) {
+  const conversation = await botClient.conversations.open({ users: user });
+  const channel = conversation.channel?.id;
+  if (!channel?.startsWith('D')) return false;
+
+  const originalBlocks = [];
+  const characters = Array.from(original);
+  for (let offset = 0; offset < characters.length; offset += 1400) {
+    originalBlocks.push({
+      type: 'section',
+      text: { type: 'plain_text', text: characters.slice(offset, offset + 1400).join('') },
+    });
+  }
+  // Use one HTTP attempt. A network timeout cannot establish whether Slack posted the DM.
+  const response = await fetch('https://slack.com/api/chat.postMessage', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+    headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      channel, text: '请求人工跟进', unfurl_links: false, unfurl_media: false,
+      blocks: [
+        { type: 'section', text: { type: 'mrkdwn', text: `*请求人工跟进*\n<${originalUrl}|原消息> · <${threadUrl}|打开 thread>` } },
+        { type: 'context', elements: [{ type: 'plain_text', text: '原消息' }] },
+        ...originalBlocks,
+        { type: 'section', text: { type: 'plain_text', text: `AI 回复\n${answer}` } },
+      ],
+    }),
+  });
+  if (response.status === 429) return false;
+  if (!response.ok) throw new Error('Slack DM status could not be confirmed');
+  const { ok } = await response.json();
+  if (typeof ok !== 'boolean') throw new Error('Slack DM result could not be confirmed');
+  return ok;
+}
+
 /**
  * Reply to a thread
  * @param channel - Channel ID
