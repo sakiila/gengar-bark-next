@@ -182,7 +182,7 @@ async function investigate(job, thread, repository, revision, report) {
       'Return ignored and empty fields for greetings, FYIs, and messages without an actionable investigation request.',
       'Otherwise return draft, with detailed findings and a paste-ready reply for Bob in the requester’s language.',
       'Write requesterReply as a separate, short direct answer to the requester. Include only a conclusion suitable for the Slack channel audience. Keep private evidence, internal links, tool details, credentials and sensitive data out of requesterReply. If the conclusion cannot be shared safely, say Bob will follow up.',
-      'Match Bob’s concise Slack style: give the conclusion first, use one or two direct sentences, and include a condition only if it changes the answer. Skip headings, greetings, and sign-offs in requesterReply.',
+      'Match Bob’s Slack style in requesterReply and the paste-ready reply: write in the first person where natural, give the conclusion first, and use one or two direct sentences. Keep familiar technical terms when useful. Skip headings and sign-offs. Describe what you checked without mentioning the computer, worker, or model doing the work.',
       'Provide up to three short, evidence-based checks in verification for a troubleshooting request. If there is no verified procedure, say what observable result to check. Leave verification empty for PR reviews.',
       'Include evidence and missing context in findings. Cite paths with line numbers or the supplied URLs. Report what was actually verified.',
       'Keep each field under 1500 characters.',

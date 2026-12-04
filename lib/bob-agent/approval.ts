@@ -160,16 +160,16 @@ export async function finishApproval(id: string, lease: string, user: string, ch
 }
 
 const feedback: Record<Exclude<State, 'ready'>, string> = {
-  preparing: '正在核对 PR 版本，确认卡会发给你。',
-  queued: '已接单，等 Mac 提交 Approve。',
-  submitting: '正在提交 Approve。',
-  approved: '已提交 Approve。',
-  changed: 'PR 版本已更新，请重新发起审核。',
-  unavailable: '暂时无法读取 PR。请检查 GitHub 登录、仓库权限或网络。',
-  cannotApprove: '这个 PR 当前无法用你的账号 Approve，请在 GitHub 查看。',
-  unknown: '暂时无法确认提交结果，请在 GitHub 查看审核记录。',
-  expired: '这次确认已过期，请重新发起审核。',
-  duplicate: '这个 PR 版本已经提交过确认。请查看 GitHub 审核记录。',
+  preparing: '我先看下 PR 版本。',
+  queued: '收到，我来 A。',
+  submitting: '我在提交，等一下。',
+  approved: 'A 了。',
+  changed: 'PR 有更新，再 @我看一下吧。',
+  unavailable: '我这边打不开 PR，先看下 GitHub 权限或网络。',
+  cannotApprove: '这个 PR 我现在 A 不了，去 GitHub 看一下。',
+  unknown: '还不确定有没有 A 上，去 GitHub 看下审核记录。',
+  expired: '这次过期了，再 @我一下吧。',
+  duplicate: '这版已经点过 A 了，去 GitHub 看下审核记录。',
 };
 
 export async function sendApprovalFeedback(item: Approval) {
