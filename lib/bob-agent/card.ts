@@ -6,11 +6,11 @@ import type { MentionJob } from './intake';
 
 export const verificationAction = 'bob_agent_verification';
 export const progressLabels = {
-  reading: '正在读 thread',
-  references: '正在查看关联资料',
-  running: '正在调查',
-  code: '正在查代码',
-  drafting: '正在整理回复',
+  reading: '我先看下 thread',
+  references: '我看下相关资料',
+  running: '我查一下',
+  code: '我在看代码',
+  drafting: '我整理一下',
 };
 export type Progress = keyof typeof progressLabels;
 
@@ -36,7 +36,7 @@ export async function ensureCard(job: MentionJob): Promise<string | undefined> {
         } catch {
           console.warn('[bob-agent] Could not react to mention');
         }
-        const queued = '👀 已排队，等 Mac 接单';
+        const queued = '👀 收到，排队中。';
         const posted = await postBlockMessage(job.channel, job.threadTs, [statusBlock(job, queued)], queued);
         ts = posted.ts;
       }
