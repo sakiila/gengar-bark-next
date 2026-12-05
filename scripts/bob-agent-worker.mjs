@@ -268,13 +268,16 @@ async function work() {
     throw new Error('The worker endpoint requires HTTPS outside loopback');
   }
   let replyStyle = '';
-  if (endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1') {
-    const styleFile = join(homedir(), '.local/share/gengar-bob-agent/local-preview/reply-style.md');
+  const configuredStyleFile = process.env.BOB_AGENT_REPLY_STYLE_FILE;
+  const styleFile = configuredStyleFile || (endpoint.protocol === 'http:'
+    ? join(homedir(), '.local/share/gengar-bob-agent/local-preview/reply-style.md') : undefined);
+  if (styleFile) {
+    if (!isAbsolute(styleFile)) throw new Error('BOB_AGENT_REPLY_STYLE_FILE must be an absolute path');
     try {
       replyStyle = (await readFile(styleFile, 'utf8')).trim();
       if (Buffer.byteLength(replyStyle, 'utf8') > 6000) throw new Error('Local reply style must be at most 6000 bytes');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (configuredStyleFile || error.code !== 'ENOENT') throw error;
     }
   }
   await git(BOB_AGENT_REPO, ['rev-parse', '--verify', 'HEAD']);

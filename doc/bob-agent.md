@@ -27,6 +27,8 @@ Use Node 20 or later and a signed-in Codex CLI. Set these variables in a dedicat
 BOB_AGENT_URL=https://<gengar-host>/api/gengar/bob-agent
 BOB_AGENT_WORKER_TOKEN=<same-random-token>
 BOB_AGENT_REPO=<absolute-path-to-the-approved-code-checkout>
+# Optional local writing style file. Keep personal samples out of the repository.
+BOB_AGENT_REPLY_STYLE_FILE=<absolute-path-to-reply-style.md>
 # Enable confirmed Approve using this specific GitHub CLI account.
 BOB_AGENT_GITHUB_LOGIN=<github-login>
 # Optional Jira issue lookup: JIRA_EMAIL and JIRA_API_TOKEN
