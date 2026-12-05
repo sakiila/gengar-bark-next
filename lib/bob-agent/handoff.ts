@@ -1,9 +1,11 @@
 import { redis } from '@/lib/upstash/upstash';
 import { getThreadMessage, postEphemeralMessage, sendHandoffDm } from '@/lib/slack/gengar-bolt';
 import type { MentionJob } from './intake';
+import { addHomeItem } from './home';
 
 export const handoffAction = 'bob_agent_handoff';
 export const threadHandoffAction = 'bob_agent_thread_handoff';
+export const pilotHandoffAction = 'bob_agent_pilot_handoff';
 export const answerBlockId = 'bob_agent_answer';
 const keyFor = (id: string) => `gengar:bob-agent:handoff:v1:${id}`;
 const retention = 24 * 60 * 60;
@@ -35,7 +37,7 @@ export async function saveHandoff(job: MentionJob, answer: string) {
     job.threadTs]);
 }
 
-export interface ThreadHandoff { messageTs: string; threadTs: string; answer: string }
+export interface ThreadHandoff { messageTs: string; threadTs: string; answer: string; replyTs?: string }
 
 export async function handleHandoff(id: string, channel: string, requester: string, recipient: string, source?: ThreadHandoff) {
   const key = keyFor(id);
@@ -62,6 +64,7 @@ export async function handleHandoff(id: string, channel: string, requester: stri
     return cjson.encode({state = state, thread = thread})
   `, [key], [channel, requester, source?.threadTs ?? '', String(retention)]);
 
+  const feedbackThread = thread || source?.threadTs;
   let feedback = '转人工链接已过期，请直接联系 Bob。';
   const item = state === 'claimed' ? record : state === 'restore' ? source : undefined;
   if (item) {
@@ -70,7 +73,9 @@ export async function handleHandoff(id: string, channel: string, requester: stri
       original = await getThreadMessage(channel, item.threadTs, item.messageTs).catch(() => undefined);
       if (!original) {
         await redis.hset(key, { state: 'ready' });
-        await postEphemeralMessage(channel, requester, '暂时无法读取原消息，请直接联系 Bob。', undefined, thread || undefined);
+        if (feedbackThread) {
+          await postEphemeralMessage(channel, requester, '暂时无法读取原消息，请直接联系 Bob。', undefined, feedbackThread);
+        }
         return;
       }
     }
@@ -88,6 +93,7 @@ export async function handleHandoff(id: string, channel: string, requester: stri
           end
           return 1
         `, [key], []);
+        await addHomeItem(recipient, channel, 'handoff', item.threadTs, source?.answer ?? item.answer, source?.replyTs).catch(() => {});
         feedback = '已转给 Bob';
       } else {
         await redis.hset(key, { state: 'ready' });
@@ -114,5 +120,5 @@ export async function handleHandoff(id: string, channel: string, requester: stri
   } else if (state === 'unknown') {
     feedback = '暂时无法确认转发结果，请直接联系 Bob。';
   }
-  await postEphemeralMessage(channel, requester, feedback, undefined, thread || undefined);
+  if (feedbackThread) await postEphemeralMessage(channel, requester, feedback, undefined, feedbackThread);
 }

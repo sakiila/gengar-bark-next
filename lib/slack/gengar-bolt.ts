@@ -105,6 +105,32 @@ export async function acknowledgeMention(channel: string, timestamp: string) {
   }
 }
 
+const usergroupCache = new Map<string, { users: Set<string>; expires: number }>();
+let usergroupsUnavailableUntil = 0;
+
+export async function slackGroupIncludesUser(groupId: string, userId: string) {
+  const now = Date.now();
+  const cached = usergroupCache.get(groupId);
+  if (cached && cached.expires > now) return cached.users.has(userId);
+  if (usergroupsUnavailableUntil > now) return false;
+  try {
+    const url = new URL('https://slack.com/api/usergroups.users.list');
+    url.searchParams.set('usergroup', groupId);
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(1100),
+    });
+    const result = await response.json();
+    if (result.error === 'missing_scope') usergroupsUnavailableUntil = now + 5 * 60_000;
+    if (!result.ok || !Array.isArray(result.users)) return false;
+    const users = new Set<string>(result.users);
+    usergroupCache.set(groupId, { users, expires: now + 60_000 });
+    return users.has(userId);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Look up user by email
  * @param email - Email address

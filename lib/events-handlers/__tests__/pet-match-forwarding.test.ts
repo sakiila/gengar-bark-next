@@ -3,9 +3,10 @@ import { Readable } from 'node:stream';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/event';
 import emojiChanged from '@/lib/events-handlers/emoji-changed';
-import { enqueueMention } from '@/lib/bob-agent/queue';
-import { ensureCard } from '@/lib/bob-agent/card';
+import { enqueueMention, releaseMention } from '@/lib/bob-agent/queue';
+import { acknowledgeMention, publishView, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
 import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
+import { redis } from '@/lib/upstash/upstash';
 
 jest.mock('@/lib/slack/slack', () => ({ verifyRequest: jest.fn(() => ({ status: true })) }));
 jest.mock('@/lib/events-handlers/emoji-changed', () => ({ __esModule: true, default: jest.fn() }));
@@ -16,10 +17,12 @@ jest.mock('@/lib/events-handlers/chat', () => ({ response_container: jest.fn(), 
 jest.mock('@/lib/events-handlers/team-join', () => ({ teamJoin: jest.fn() }));
 jest.mock('@/lib/events-handlers/user-change', () => ({ userChange: jest.fn() }));
 jest.mock('@/lib/events-handlers/message-monitor', () => ({ monitorUserMessages: jest.fn() }));
-jest.mock('@/lib/events-handlers/mcp-app-home-opened', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/lib/utils/logger', () => ({ logger: { scope: () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }) } }));
-jest.mock('@/lib/bob-agent/queue', () => ({ enqueueMention: jest.fn() }));
-jest.mock('@/lib/bob-agent/card', () => ({ ensureCard: jest.fn() }));
+jest.mock('@/lib/bob-agent/queue', () => ({ enqueueMention: jest.fn(), releaseMention: jest.fn(async () => {}) }));
+jest.mock('@/lib/slack/gengar-bolt', () => ({
+  acknowledgeMention: jest.fn(), publishView: jest.fn(), slackGroupIncludesUser: jest.fn(async () => false),
+}));
+jest.mock('@/lib/upstash/upstash', () => ({ redis: { eval: jest.fn(), get: jest.fn() } }));
 
 const SECRET = 'test-pet-match-signing-secret';
 const originalFetch = global.fetch;
@@ -139,6 +142,7 @@ describe('Bob private-channel pilot', () => {
   const values = {
     BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
     BOB_AGENT_USER_ID: 'UBOB', BOB_AGENT_WORKER_TOKEN: 'x'.repeat(32),
+    BOB_AGENT_BOT_USER_ID: 'UGENGAR', BOB_AGENT_USERGROUP_IDS: 'SGROOMING',
   };
   const original = { ...process.env };
   const event = { type: 'event_callback', team_id: 'TTEST', event_id: 'Ev123', event: {
@@ -157,18 +161,97 @@ describe('Bob private-channel pilot', () => {
     }
   });
 
-  test('records a signed mention before acknowledging it', async () => {
-    expect((await send(event)).response.statusCode).toBe(200);
-    expect(enqueueMention).toHaveBeenCalledWith({ id: 'Ev123', channel: 'CTEST', requester: 'UOTHER',
-      threadTs: '110.999', messageTs: '123.456', text: event.event.text });
-    expect(monitorUserMessages).not.toHaveBeenCalled();
-    expect(ensureCard).toHaveBeenCalledTimes(1);
+  test('shows Bob the private Home with only the refresh action and no MCP settings', async () => {
+    jest.mocked(redis.eval).mockResolvedValueOnce([]);
+    const home = { ...event, event: { type: 'app_home_opened', user: 'UBOB', tab: 'home' } };
+    expect((await send(home)).response.statusCode).toBe(200);
+    expect(publishView).toHaveBeenCalledWith('UBOB', {
+      type: 'home', blocks: [
+        { type: 'header', text: { type: 'plain_text', text: 'Bob 的待办' } },
+        { type: 'actions', elements: [
+          { type: 'button', text: { type: 'plain_text', text: '刷新' }, action_id: 'bob_agent_home_refresh' },
+        ] },
+        { type: 'section', text: { type: 'plain_text', text: '现在没有待跟进的事项。' } },
+      ],
+    });
   });
 
-  test('does not create another card for a repeated Slack event', async () => {
+  test.each([['TTEST', 'UOTHER'], ['TOTHER', 'UBOB']])('shows only the access hint in %s for %s', async (team, user) => {
+    const home = { ...event, team_id: team, event: { type: 'app_home_opened', user, tab: 'home' } };
+    expect((await send(home)).response.statusCode).toBe(200);
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(publishView).toHaveBeenCalledWith(user, {
+      type: 'home', blocks: [{ type: 'section', text: { type: 'plain_text', text: '这个页面只对 Bob 开放。' } }],
+    });
+  });
+
+  test('checks the Slack signature and ignores the Messages tab', async () => {
+    const home = { ...event, event: { type: 'app_home_opened', user: 'UBOB', tab: 'home' } };
+    expect((await send(home, { 'x-slack-signature': 'v0=' + 'a'.repeat(64) })).response.statusCode).toBe(403);
+    expect((await send({ ...home, event: { ...home.event, tab: 'messages' } })).response.statusCode).toBe(200);
+    expect(publishView).not.toHaveBeenCalled();
+  });
+
+  test('records a signed mention before acknowledging it', async () => {
+    expect((await send(event)).response.statusCode).toBe(200);
+    expect(enqueueMention).toHaveBeenCalledWith({ id: 'EvCTESTM123456', channel: 'CTEST', requester: 'UOTHER',
+      threadTs: '110.999', messageTs: '123.456', text: event.event.text, intent: 'investigation' });
+    expect(monitorUserMessages).not.toHaveBeenCalled();
+    expect(acknowledgeMention).toHaveBeenCalledWith('CTEST', '123.456');
+    expect(releaseMention).toHaveBeenCalledWith('EvCTESTM123456');
+  });
+
+  test('continues a signed pilot thread reply received directly from Slack', async () => {
+    const previous = process.env.BOB_AGENT_PILOT_EXTRAS;
+    process.env.BOB_AGENT_PILOT_EXTRAS = '1';
+    try {
+      jest.mocked(redis.get).mockResolvedValueOnce({
+        job: { id: 'EvOriginal', channel: 'CTEST', threadTs: '110.999', messageTs: '110.999',
+          requester: 'UOTHER', text: '请排查 booking request' },
+        replyTs: '120.001', answer: '发我 booking request ID。', waitFor: 'booking_request_id',
+      });
+      expect((await send({ ...event, event: { ...event.event, text: '1234567' } })).response.statusCode).toBe(200);
+      expect(enqueueMention).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'EvFollowCTESTM120001', requester: 'UOTHER', text: expect.stringContaining('1234567'),
+      }));
+      expect(acknowledgeMention).toHaveBeenCalledWith('CTEST', '123.456');
+    } finally {
+      if (previous === undefined) delete process.env.BOB_AGENT_PILOT_EXTRAS;
+      else process.env.BOB_AGENT_PILOT_EXTRAS = previous;
+    }
+  });
+
+  test('deduplicates a Gengar mention delivered in both Slack event forms', async () => {
+    jest.mocked(enqueueMention).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const text = '<@UBOB> <@UGENGAR> 帮忙 A 一下 <https://github.com/MoeGolibrary/example/pull/12|PR>';
+    await send({ ...event, event: { ...event.event, text } });
+    await send({ ...event, event_id: 'EvOther', event: { ...event.event, type: 'app_mention', channel_type: undefined, text } });
+    expect(enqueueMention).toHaveBeenCalledTimes(2);
+    expect(enqueueMention).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: 'EvCTESTM123456', intent: 'pr_review' }));
+    expect(enqueueMention).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'EvCTESTM123456', intent: 'pr_review' }));
+    expect(acknowledgeMention).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['<@UGENGAR> 查下 CS-1234', 'cs_ticket'],
+    ['<!subteam^SGROOMING|@grooming-eng> 本地测试：帮忙查 CS-1234', 'cs_ticket'],
+    ['<@UBOB> <https://github.com/MoeGolibrary/example/pull/12|PR>', 'pr_review'],
+  ])('routes an actionable mention: %s', async (text, intent) => {
+    await send({ ...event, event: { ...event.event, text } });
+    expect(enqueueMention).toHaveBeenCalledWith(expect.objectContaining({ intent }));
+  });
+
+  test('looks up the membership of a previously unknown group for an actionable message', async () => {
+    jest.mocked(slackGroupIncludesUser).mockResolvedValueOnce(true);
+    await send({ ...event, event: { ...event.event, text: '<!subteam^SNEW> 查下 CS-1234' } });
+    expect(slackGroupIncludesUser).toHaveBeenCalledWith('SNEW', 'UBOB');
+    expect(enqueueMention).toHaveBeenCalledWith(expect.objectContaining({ intent: 'cs_ticket' }));
+  });
+
+  test('does not react again for a repeated Slack event', async () => {
     jest.mocked(enqueueMention).mockResolvedValueOnce(false);
     expect((await send(event)).response.statusCode).toBe(200);
-    expect(ensureCard).not.toHaveBeenCalled();
+    expect(acknowledgeMention).not.toHaveBeenCalled();
   });
 
   test('rejects a forged callback before enqueue', async () => {
@@ -184,6 +267,8 @@ describe('Bob private-channel pilot', () => {
   test.each([
     { channel: 'COTHER' }, { bot_id: 'BOTHER' }, { subtype: 'message_changed' },
     { text: '&gt; <@UBOB> 请调查问题' }, { text: 'fyi <@UBOB>' }, { text: '<@UBOB>' },
+    { text: '<@UBOB> FYI <https://github.com/MoeGolibrary/example/pull/12|PR>' },
+    { text: '<@UGENGAR> 收到，谢谢' }, { text: '<!subteam^SOTHER> 查一下 CS-1234' },
   ])('skips ineligible messages (%j)', async (patch) => {
     await send({ ...event, event: { ...event.event, ...patch } });
     expect(enqueueMention).not.toHaveBeenCalled();
