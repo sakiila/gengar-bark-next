@@ -1,18 +1,23 @@
 # Gengar mention investigation
 
-Gengar accepts new human messages mentioning the configured user in one private Slack channel. The local worker polls an authenticated endpoint, investigates with Codex and returns a draft. Gengar opens a DM to the configured user and includes the original message link.
+Gengar listens for new human messages mentioning Bob, Gengar, or a Slack user group containing Bob in one private Slack channel. A PR review, CS ticket, or explicit investigation request can start work. FYI, CC, greetings, and messages asking for no action stay quiet. The local worker polls an authenticated endpoint, investigates with Codex and returns a draft. Gengar opens a DM to Bob and includes the original message link.
 
-Gengar reacts with 👀 and posts one card to the mention's thread. The card moves from queued to running, reports observed worker progress and elapsed time, then becomes the short AI answer. Top-level mentions start a new thread. Mentions already in a thread keep its parent. The full investigation and owner draft go to the owner's direct message.
+Gengar reacts with 👀 and posts one short answer with the appropriate actions when the job finishes. Top-level mentions start a new thread. Mentions already in a thread keep its parent. The full investigation and owner draft go to the owner's direct message.
 
 The 转人工 button forwards the original mention, the visible AI answer, and the thread link to the configured owner. Members can click the button and see a private confirmation. Gengar keeps a delivery marker to prevent duplicate DMs. After the original snapshot expires, Gengar reads the original from the Slack thread. Gengar's Slack Interactivity Request URL uses the existing `/api/gengar/interactive` route.
 
-For a request to review one accessible GitHub PR, the worker binds 直接 A to the commit before publishing the card. The configured Slack owner's click queues an Approve using the logged-in GitHub account. The worker checks the commit again and pins the review to that SHA. A repeat click returns private feedback and does not submit a second review. Generate a new card for legacy buttons or a changed PR. For an investigation, 怎么验证 privately shows concise checks. The Slack bot requires `reactions:write` and `chat:write`.
+For a request to review one accessible GitHub PR, the worker binds 直接 A to the commit before publishing the card. The configured Slack owner's click queues an Approve using the logged-in GitHub account. The worker checks the commit again and pins the review to that SHA. A repeat click returns private feedback and does not submit a second review. Generate a new card for legacy buttons or a changed PR. For an investigation with suitable evidence, 查看依据 shows it privately to the person who clicks. The Slack bot requires `reactions:write` and `chat:write`.
+
+When `BOB_AGENT_FEEDBACK_PERCENT` is set, Gengar samples threads and invites the original requester to rate a completed answer in an ephemeral message. Redis keeps the first score, voter, timestamp, thread link, original request and the reply snapshot.
+
+Set `BOB_AGENT_PILOT_EXTRAS=1` to enable structured thread follow-ups, the message shortcut `bob_agent_delegate_message`, the requester's 再查一次 button on completed results, optional reasons for low ratings, and collection of items for the owner's private App Home. The Home tab shows the configured owner their pilot to-dos and shows other users a one-line access notice. Configure Slack interactivity, add `app_home_opened` to bot events, and register the shortcut as an on-message shortcut. For exact-ticket public history search from Slack, configure `BOB_AGENT_CS_SEARCH_CHANNEL` and grant the bot `search:read.public`. The search requires the initiating Slack event's action token.
 
 ## Gengar configuration
 
 1. Set `BOB_AGENT_TEAM_ID`, `BOB_AGENT_CHANNEL_ID`, `BOB_AGENT_USER_ID` and `BOB_AGENT_WORKER_TOKEN` in the Gengar server environment. Generate a random token of at least 32 characters and share it only with the worker. Leaving these settings blank disables the pilot.
 2. Keep the installed Gengar app's existing HTTP Events API callback. Subscribe it to `message.groups`, verify `groups:history` and invite the bot into the configured private channel. The DM uses `im:write` and `chat:write`. Verify the live callback URL in Slack separately from the manifest.
 3. Gengar uses the existing Slack signing secret, bot token and Upstash Redis connection. A successful Slack acknowledgment follows enqueue. Jobs expire after 24 hours and can be picked up after the Mac reconnects. A checkout held by another worker becomes eligible again after ten minutes.
+4. Set `BOB_AGENT_BOT_USER_ID` to match Gengar in the private-channel message payload. Live user-group membership lookups require `usergroups:read` on the bot token. For a local pilot with no scope, set `BOB_AGENT_USERGROUP_IDS` to the IDs of groups whose membership you verified.
 
 ## Mac worker
 
@@ -25,6 +30,7 @@ BOB_AGENT_REPO=<absolute-path-to-the-approved-code-checkout>
 # Enable confirmed Approve using this specific GitHub CLI account.
 BOB_AGENT_GITHUB_LOGIN=<github-login>
 # Optional Jira issue lookup: JIRA_EMAIL and JIRA_API_TOKEN
+# Optional fallback for recent CS discussions: BOB_AGENT_CS_SLACK_CHANNEL and SLACK_BOT_TOKEN
 ```
 
 Run `node --env-file=/path/to/worker.env scripts/bob-agent-worker.mjs` from the Gengar checkout, or append `--once` for one poll. The worker optionally reads referenced MoeGo GitHub PRs with the local `gh` login and Jira issues via GET. The Codex child receives neither these Jira variables nor Slack/queue credentials. It runs with the shell disabled, a read-only sandbox, and a code tool limited to the committed snapshot of the selected repository. Choose the checkout and source data that the approved Codex account can process.

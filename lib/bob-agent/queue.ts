@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { redis } from '@/lib/upstash/upstash';
 import type { MentionJob } from './intake';
 import type { ApprovalSnapshot } from './approval';
+import type { FollowUpKind } from './thread-work';
 
 export interface Draft {
   status: 'draft' | 'ignored' | 'failed';
@@ -9,6 +10,9 @@ export interface Draft {
   reply: string;
   requesterReply?: string;
   verification?: string;
+  requesterEvidence?: string;
+  waitFor?: FollowUpKind;
+  recheckUnchanged?: boolean;
   approvalSnapshot?: ApprovalSnapshot;
 }
 
@@ -17,6 +21,7 @@ const ready = prefix + 'ready';
 const jobKey = (id: string) => prefix + id;
 const retention = 24 * 60 * 60;
 const leaseMs = 10 * 60 * 1000;
+const acknowledgementGraceMs = 8000;
 
 export async function enqueueMention(job: MentionJob) {
   return (await redis.eval(`
@@ -27,7 +32,16 @@ export async function enqueueMention(job: MentionJob) {
       return 1
     end
     return 0
-  `, [jobKey(job.id), ready], [JSON.stringify(job), retention, Date.now(), job.id])) === 1;
+  `, [jobKey(job.id), ready], [JSON.stringify(job), retention, Date.now() + acknowledgementGraceMs, job.id])) === 1;
+}
+
+export async function releaseMention(id: string) {
+  await redis.eval(`
+    if redis.call('HEXISTS', KEYS[1], 'job') == 1 and redis.call('HEXISTS', KEYS[1], 'lease') == 0 then
+      redis.call('ZADD', KEYS[2], 'XX', ARGV[1], ARGV[2])
+    end
+    return 1
+  `, [jobKey(id), ready], [Date.now(), id]);
 }
 
 export async function getLeasedMention(id: string, lease: string): Promise<MentionJob | null> {

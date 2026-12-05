@@ -9,12 +9,14 @@ import { logger } from '@/lib/utils/logger';
 import { teamJoin } from '@/lib/events-handlers/team-join';
 import { userChange } from '@/lib/events-handlers/user-change';
 import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
-import mcpAppHomeOpened from '@/lib/events-handlers/mcp-app-home-opened';
 import { forwardPetMatchLinkShared } from '@/lib/events-handlers/pet-match-link-shared';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getMentionJob, getPilotConfig } from '@/lib/bob-agent/intake';
-import { enqueueMention } from '@/lib/bob-agent/queue';
-import { ensureCard } from '@/lib/bob-agent/card';
+import { enqueueMention, releaseMention } from '@/lib/bob-agent/queue';
+import { acknowledgeMention, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
+import { pilotExtras, publishGengarHome } from '@/lib/bob-agent/home';
+import { queueFollowUp, reactForJob, validUser } from '@/lib/bob-agent/thread-work';
+import { rememberSearchToken } from '@/lib/bob-agent/case-search';
 
 // Slack signs the exact JSON bytes, including whitespace and escaped characters.
 export const config = { api: { bodyParser: false } };
@@ -73,18 +75,39 @@ export default async function handler(
       return res.status(status).end();
     }
 
+    const event = req.body.event;
+    if (type === 'event_callback' && event?.type === 'app_home_opened') {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      res.status(200).end();
+      if (event.tab === 'home' && validUser(event.user)) {
+        await publishGengarHome(req.body.team_id, event.user).catch(() => log.warn('Could not publish Gengar Home'));
+      }
+      return;
+    }
     const pilot = getPilotConfig();
-    if (pilot && type === 'event_callback' && req.body.event?.type === 'message' &&
+    if (pilot && type === 'event_callback' && ['message', 'app_mention'].includes(req.body.event?.type) &&
         req.body.event.channel === pilot.channel) {
       if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
-      const job = getMentionJob(req.body, pilot);
+      const followUpOnly = req.headers['x-gengar-local-followup'] === '1';
+      const job = followUpOnly ? null : await getMentionJob(req.body, pilot, group => slackGroupIncludesUser(group, pilot.user));
+      if (!job && pilotExtras() && req.body.team_id === pilot.team && !req.body.is_ext_shared_channel) {
+        const followed = await queueFollowUp(pilot.channel, event);
+        res.status(200).end();
+        if (followed) await reactForJob(followed);
+        return;
+      }
       const queued = job && await enqueueMention(job);
+      if (queued && job && pilotExtras()) {
+        await rememberSearchToken(job, event.action_token ?? req.body.action_token).catch(() => {});
+      }
       res.status(200).end();
       if (queued && job) {
         try {
-          await ensureCard(job);
+          await acknowledgeMention(job.channel, job.messageTs);
         } catch {
-          log.warn('Could not show Gengar queued card');
+          log.warn('Could not react to Gengar mention');
+        } finally {
+          await releaseMention(job.id).catch(() => log.warn('Could not release Gengar job immediately'));
         }
       }
       return;
@@ -128,9 +151,6 @@ export default async function handler(
             break;
           case 'app_mention':
             await send_response(req, res);
-            break;
-          case 'app_home_opened':
-            await mcpAppHomeOpened(req, res);
             break;
           case 'assistant_thread_started':
             await set_suggested_prompts(req, res);
