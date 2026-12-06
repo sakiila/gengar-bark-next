@@ -168,10 +168,8 @@ describe('Bob private-channel pilot', () => {
     expect(publishView).toHaveBeenCalledWith('UBOB', {
       type: 'home', blocks: [
         { type: 'header', text: { type: 'plain_text', text: 'Bob 的待办' } },
-        { type: 'actions', elements: [
-          { type: 'button', text: { type: 'plain_text', text: '刷新' }, action_id: 'bob_agent_home_refresh' },
-        ] },
-        { type: 'section', text: { type: 'plain_text', text: '现在没有待跟进的事项。' } },
+        { type: 'section', text: { type: 'mrkdwn', text: '现在没有待跟进的事项。' },
+          accessory: { type: 'button', text: { type: 'plain_text', text: '刷新' }, action_id: 'bob_agent_home_refresh' } },
       ],
     });
   });
