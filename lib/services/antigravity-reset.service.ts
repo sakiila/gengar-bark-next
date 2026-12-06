@@ -6,32 +6,21 @@ import {
   INITIAL_CATCHUP_WINDOW_MS,
 } from './codex-timeline.service';
 
-const EVENTS_URL = 'https://nextreset.org/api/v1/antigravity/events.json';
+const EVENTS_URL = 'https://resetgemini.com/data/resets.json';
 const VARUN_HANDLE = '_mohansolo';
 const VARUN_NAME = 'Varun Mohan';
 const VARUN_ICON_URL =
   'https://pbs.twimg.com/profile_images/1658293192549339138/V0Y7u33__200x200.jpg';
 
-interface ResetEvidence {
+interface ResetAnnouncement {
+  id: string;
   author: string;
   publishedAt: string;
   sourceUrl: string;
   text: string;
 }
 
-interface ConfirmedReset {
-  id: string;
-  confirmedAt: number;
-  origin: string;
-  post: ResetEvidence;
-}
-
-function isPublicXPost(post: ResetEvidence): boolean {
-  return Boolean(post?.text && Number.isFinite(Date.parse(post.publishedAt))
-    && /^https:\/\/x\.com\/[a-z0-9_]+\/status\/\d+$/i.test(post.sourceUrl));
-}
-
-export async function fetchConfirmedAntigravityResets(): Promise<ConfirmedReset[]> {
+async function fetchAntigravityResetAnnouncements(): Promise<ResetAnnouncement[]> {
   const response = await fetch(EVENTS_URL, {
     headers: {
       'User-Agent': 'GengarBarkAntigravityMonitor/1.0',
@@ -40,45 +29,44 @@ export async function fetchConfirmedAntigravityResets(): Promise<ConfirmedReset[
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
-    throw new Error(`NextReset events returned HTTP ${response.status}`);
+    throw new Error(`ResetGemini events returned HTTP ${response.status}`);
   }
 
   const data = await response.json();
-  if (data?.schemaVersion !== '1.0' || data.productId !== 'antigravity'
-    || !Array.isArray(data.events)) {
-    throw new Error('Unexpected NextReset Antigravity event feed');
+  if (data?.meta?.api_version !== 'v1' || !Array.isArray(data.data)) {
+    throw new Error('Unexpected ResetGemini event feed');
   }
 
-  const resets: ConfirmedReset[] = [];
-  for (const event of data.events) {
-    if (event?.eventType !== 'extra_public_reset' || event.lifecycle !== 'confirmed'
-      || typeof event.eventId !== 'string' || !Array.isArray(event.evidence)) {
+  const resets: ResetAnnouncement[] = [];
+  for (const event of data.data) {
+    if (event?.product !== 'antigravity' || event.kind !== 'reset' || event.scope !== 'all'
+      || event.source?.type !== 'x_post' || typeof event.source.url !== 'string'
+      || typeof event.announced_at !== 'string' || !Number.isFinite(Date.parse(event.announced_at))
+      || typeof event.text !== 'string' || !event.text.trim()) {
       continue;
     }
-    const confirmedAt = Date.parse(event.confirmedAt);
-    const evidence = (event.evidence as ResetEvidence[]).filter(isPublicXPost);
-    const confirmation = evidence.find((post) => Date.parse(post.publishedAt) === confirmedAt);
-    if (!confirmation) continue;
+    const post = /^https:\/\/x\.com\/([a-z0-9_]+)\/status\/(\d+)$/i.exec(event.source.url);
+    if (!post || event.id !== post[2]) continue;
 
-    const post = evidence.find((item) => item.author === VARUN_HANDLE) ?? confirmation;
-    resets.push({ id: event.eventId, confirmedAt, origin: event.origin, post });
+    resets.push({
+      id: post[2],
+      author: post[1],
+      publishedAt: event.announced_at,
+      sourceUrl: event.source.url,
+      text: event.text,
+    });
   }
-  return resets.sort((a, b) => b.confirmedAt - a.confirmedAt);
+  return resets.sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
 }
 
-export async function postAntigravityReset(
-  reset: ConfirmedReset,
-  channel: string,
-  options?: { test?: boolean },
-) {
-  const prefix = options?.test ? '*[Test · latest confirmed reset]*\n\n' : '';
-  const originalAuthor = reset.post.author === VARUN_HANDLE ? '' : `@${reset.post.author}: `;
-  const originalText = reset.post.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const summary = `${prefix}${originalAuthor}${originalText}`;
+async function postAntigravityReset(reset: ResetAnnouncement, channel: string) {
+  const originalAuthor = reset.author.toLowerCase() === VARUN_HANDLE ? '' : `@${reset.author}: `;
+  const originalText = reset.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const summary = `${originalAuthor}${originalText}`;
   const blocks = buildTimelineEventBlocks({
     summary,
-    announced_at: reset.post.publishedAt,
-    url: reset.post.sourceUrl,
+    announced_at: reset.publishedAt,
+    url: reset.sourceUrl,
   });
 
   return getSlackClient().chat.postMessage({
@@ -93,12 +81,15 @@ export async function postAntigravityReset(
 }
 
 export async function checkAntigravityResets(channel: string, nowMs = Date.now()) {
-  const resets = await fetchConfirmedAntigravityResets();
-  const recent = resets.filter((reset) => reset.origin === 'live'
-    && reset.confirmedAt <= nowMs && nowMs - reset.confirmedAt <= INITIAL_CATCHUP_WINDOW_MS);
+  const resets = await fetchAntigravityResetAnnouncements();
+  const recent = resets.filter((reset) => {
+    const age = nowMs - Date.parse(reset.publishedAt);
+    return age >= 0 && age <= INITIAL_CATCHUP_WINDOW_MS;
+  });
 
-  for (const reset of recent.reverse()) {
-    const key = `antigravity:reset:sent:${channel}:${reset.id}`;
+  for (const reset of recent) {
+    // Keep the existing key format for events already sent from NextReset.
+    const key = `antigravity:reset:sent:${channel}:antigravity-${reset.id}`;
     if (await getCache(key)) continue;
 
     // Keep a successful post in memory until Redis acknowledges it.
