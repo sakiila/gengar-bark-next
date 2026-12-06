@@ -25,7 +25,7 @@ test('stores the clicked reply separately from the thread and other handoffs in 
   }
 });
 
-test('renders the clicked reply as plain text and uses the opening message for older items', async () => {
+test('renders the clicked reply with safe Slack formatting and uses the opening message for older items', async () => {
   const message = 'Calendar 已显示 appt。\n保留原文 <@UOTHER> & <https://example.com|link>';
   jest.mocked(redis.eval).mockResolvedValueOnce([
     { id: 'handoff:123.002', label: '转人工', threadTs: '123.001', replyTs: '123.002', message, time: 2 },
@@ -39,12 +39,15 @@ test('renders the clicked reply as plain text and uses the opening message for o
   expect(getThreadMessage).toHaveBeenCalledWith('CTEST', '124.001', '124.001');
   expect(publishView).toHaveBeenCalledWith('UBOB', expect.objectContaining({
     blocks: expect.arrayContaining([
-      expect.objectContaining({ text: { type: 'plain_text', text: message },
+      { type: 'divider' },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '*转人工*' }] },
+      expect.objectContaining({ text: { type: 'mrkdwn', verbatim: true,
+        text: 'Calendar 已显示 appt。\n保留原文 &lt;@UOTHER&gt; &amp; &lt;https://example.com|link&gt;' },
         accessory: expect.objectContaining({ action_id: 'bob_agent_home_done', value: 'handoff:123.002' }) }),
       { type: 'context', elements: [
         { type: 'mrkdwn', text: '<https://app.slack.com/archives/CTEST/p123002?thread_ts=123.001|查看原 thread>' },
       ] },
-      expect.objectContaining({ text: { type: 'plain_text', text: '旧待办的原始提问' } }),
+      expect.objectContaining({ text: { type: 'mrkdwn', verbatim: true, text: '旧待办的原始提问' } }),
     ]),
   }));
 });

@@ -1,5 +1,6 @@
 import { redis } from '@/lib/upstash/upstash';
 import { getThreadMessage, publishView } from '@/lib/slack/gengar-bolt';
+import { formatCardAnswer } from './card';
 
 const prefix = 'gengar:bob-agent:home:v1:';
 export const homeDoneAction = 'bob_agent_home_done';
@@ -85,30 +86,33 @@ export async function publishPilotHome(owner: string, channel: string) {
     if #items == 0 then return '[]' end
     return cjson.encode(items)
   `, [key, key + ':open', key + ':dismissed', 'gengar:bob-agent:feedback:v1:'], [channel]);
-  const blocks: any[] = [
-    { type: 'header', text: { type: 'plain_text', text: 'Bob 的待办' } },
-    { type: 'actions', elements: [
-      { type: 'button', text: { type: 'plain_text', text: '刷新' }, action_id: homeRefreshAction },
-    ] },
-  ];
   const items = await Promise.all(rows.sort((a, b) => b.time - a.time).slice(0, 12).map(async item => {
     if (!item.id.startsWith('handoff:') || item.message) return item;
     const message = await getThreadMessage(channel, item.threadTs, item.threadTs).catch(() => undefined);
     return { ...item, message };
   }));
-  if (!items.length) blocks.push({ type: 'section', text: { type: 'plain_text', text: '现在没有待跟进的事项。' } });
+  const blocks: any[] = [
+    { type: 'header', text: { type: 'plain_text', text: 'Bob 的待办' } },
+    { type: 'section',
+      text: { type: 'mrkdwn', text: items.length ? `*${items.length} 项待跟进*` : '现在没有待跟进的事项。' },
+      accessory: { type: 'button', text: { type: 'plain_text', text: '刷新' }, action_id: homeRefreshAction },
+    },
+  ];
   for (const item of items) {
     const url = `https://app.slack.com/archives/${channel}/p${(item.replyTs ?? item.threadTs).replace('.', '')}`
       + (item.replyTs ? `?thread_ts=${item.threadTs}` : '');
     const accessory = { type: 'button', text: { type: 'plain_text', text: '标记完成' }, action_id: homeDoneAction, value: item.id };
-    if (item.id.startsWith('handoff:')) {
-      const content = item.message?.trim() || '这条消息的内容暂时无法读取。';
-      const text = content.length <= 3000 ? content : content.slice(0, 2999).replace(/[\uD800-\uDBFF]$/, '') + '…';
-      blocks.push({ type: 'section', text: { type: 'plain_text', text }, accessory },
-        { type: 'context', elements: [{ type: 'mrkdwn', text: `<${url}|查看原 thread>` }] });
-    } else {
-      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `<${url}|${item.label}>` }, accessory });
+    const handoff = item.id.startsWith('handoff:');
+    const content = handoff ? item.message?.trim() || '这条消息的内容暂时无法读取。' : `*${item.label}*`;
+    const text = content.length <= 3000 ? content : content.slice(0, 2999).replace(/[\uD800-\uDBFF]$/, '') + '…';
+    blocks.push({ type: 'divider' });
+    if (handoff) {
+      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: '*转人工*' }] });
     }
+    blocks.push(
+      { type: 'section', text: formatCardAnswer(text).text, accessory },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `<${url}|查看原 thread>` }] },
+    );
     const detail = [item.reason && feedbackLabels[item.reason], item.note].filter(Boolean).join(' · ');
     if (detail) blocks.push({ type: 'context', elements: [{ type: 'plain_text', text: detail }] });
   }
