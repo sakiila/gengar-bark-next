@@ -17,6 +17,7 @@ import { acknowledgeMention, canShareShadowDraft, slackGroupIncludesUser } from 
 import { pilotExtras, publishGengarHome } from '@/lib/bob-agent/home';
 import { queueFollowUp, reactForJob, validUser } from '@/lib/bob-agent/thread-work';
 import { rememberSearchToken } from '@/lib/bob-agent/case-search';
+import { isOwnerDmReply, resolveShadowFollowUp } from '@/lib/bob-agent/shadow-follow-up';
 
 // Slack signs the exact JSON bytes, including whitespace and escaped characters.
 export const config = { api: { bodyParser: false } };
@@ -85,6 +86,16 @@ export default async function handler(
       return;
     }
     const pilot = getPilotConfig();
+    if (pilot?.shadow && pilot.botUser && type === 'event_callback' && req.body.team_id === pilot.team &&
+        !req.body.is_ext_shared_channel && isOwnerDmReply(event, pilot.user)) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      const followUp = await resolveShadowFollowUp(event, pilot.botUser);
+      if (followUp) {
+        const { job } = followUp;
+        if (job && await enqueueMention(job)) await releaseMention(job.id);
+        return res.status(200).end();
+      }
+    }
     if (pilot?.shadow && type === 'event_callback' && req.body.team_id === pilot.team &&
         (event?.type === 'app_mention' || (event?.type === 'message' && ['channel', 'group'].includes(event.channel_type)))) {
       if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();

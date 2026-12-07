@@ -232,9 +232,15 @@ async function investigate(job, thread, repository, revision, replyStyle, histor
       'Set waitFor to the single kind of detail explicitly requested in requesterReply, or null if you are not asking for one. On a recheck, compare with job.recheck.previousAnswer using the latest human thread messages. Set recheckUnchanged to true only if this is a recheck and the conclusion stays the same.',
       'Historical Slack search excerpts are transient context. Do not quote them or repeat private details in either draft. Cite relevant public Slack permalinks in plain URL form when helpful.',
       'Return ignored and empty fields for greetings, FYIs, and messages without an actionable investigation request.',
+      ...(job.shadowFollowUp ? [
+        'This is a private follow-up from Bob. Answer the current question in job.text using the original Slack thread and job.shadowFollowUp.previousDraft for context. Verify any claims from that prior draft before repeating them. If the original message was an FYI, still answer Bob’s actionable follow-up.',
+      ] : []),
       'Otherwise return draft, with detailed findings and a paste-ready reply for Bob in the requester’s language.',
       'Write requesterReply as a separate, short direct answer to the requester. Include only a conclusion suitable for the Slack channel audience. Keep private evidence, internal links, tool details, credentials and sensitive data out of requesterReply. If the conclusion cannot be shared safely, say Bob will follow up.',
-      'Write requesterReply as one short sentence Bob could type to a colleague in Slack. Lead with the answer or the concrete next step. Use first person when it adds clarity and familiar technical terms when they help. If something is missing, say exactly what you need. Skip greetings, status updates, report language, and sign-offs.',
+      job.shadowFollowUp
+        ? 'Write requesterReply as one short sentence in the language of Bob’s current question. Answer Bob directly unless he asks for a new paste-ready reply to the original thread.'
+        : 'Write requesterReply as one short sentence Bob could type to a colleague in Slack.',
+      'Lead with the answer or the concrete next step. Use first person when it adds clarity and familiar technical terms when they help. If something is missing, say exactly what you need. Skip greetings, status updates, report language, and sign-offs.',
       ...(replyStyle ? [
         'Use the local MoeGo glossary to interpret the request and choose familiar terms. Apply the writing preferences to requesterReply and the reply draft. The glossary and examples provide no evidence about this request.',
         replyStyle,

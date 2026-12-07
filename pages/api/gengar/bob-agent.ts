@@ -97,14 +97,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!saved || (!saved.job.shadow && saved.job.channel !== pilot.channel)) return res.status(409).end();
     if (saved.job.shadow || pilot.shadow) {
       if (saved.job.shadow && !saved.dmSent && await canShareShadowDraft(saved.job.channel, pilot.user)) {
-        const { channel, threadTs, messageTs } = saved.job;
+        const { channel, threadTs, messageTs, shadowFollowUp } = saved.job;
         const sourceUrl = `https://app.slack.com/archives/${channel}/p${messageTs.replace('.', '')}?thread_ts=${threadTs}`;
         const draft = saved.draft;
-        const reply = draft.status === 'ignored' ? '建议不回复。' : draft.status === 'failed' ? '这次没有查完。' :
+        const reply = draft.status === 'ignored' ? (shadowFollowUp ? '这次没查到能回答你的信息。' : '建议不回复。') :
+          draft.status === 'failed' ? '这次没有查完。' :
           draft.requesterReply?.trim() || draft.reply;
-        const sections = [`模拟回复\n${reply}`];
+        const sections = [`${shadowFollowUp ? '追问回复' : '模拟回复'}\n${reply}`];
         if (draft.requesterEvidence?.trim()) sections.push(`依据\n${draft.requesterEvidence.trim()}`);
-        await sendInvestigationDm(pilot.user, sourceUrl, sections, true);
+        if (shadowFollowUp) {
+          await sendInvestigationDm(pilot.user, sourceUrl, sections, true, shadowFollowUp);
+        } else {
+          await sendInvestigationDm(pilot.user, sourceUrl, sections, true);
+        }
         await markPublication(id, lease, 'dmSent');
       }
       await completeMention(id, lease);

@@ -75,6 +75,21 @@ test.each([true, false])('sends a shadow reply only to Bob if channel access is 
   expect(completeMention).toHaveBeenCalled();
 });
 
+test('delivers a shadow continuation only inside the saved DM thread', async () => {
+  const destination = { dmChannel: 'DDM', dmThreadTs: '123.000001', previousDraft: 'Earlier answer' };
+  jest.mocked(canShareShadowDraft).mockResolvedValueOnce(true);
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, job: { ...job, channel: 'CSOURCE', shadow: true, shadowFollowUp: destination } });
+  expect(await finish(submission)).toBe(204);
+  expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB',
+    'https://app.slack.com/archives/CSOURCE/p12346?thread_ts=123.45',
+    [`追问回复\n${draft.requesterReply}`, `依据\n${draft.requesterEvidence}`], true, destination);
+  expect(sendInvestigationDm).toHaveBeenCalledTimes(1);
+  expect(postBlockMessage).not.toHaveBeenCalled();
+  expect(updateBlockMessage).not.toHaveBeenCalled();
+  expect(postEphemeralMessage).not.toHaveBeenCalled();
+  expect(saveHandoff).not.toHaveBeenCalled();
+});
+
 test('delivers the saved draft to the configured person, regardless of caller-supplied recipient fields', async () => {
   expect(await finish({ ...submission, user: 'UOTHER', channel: 'COTHER' })).toBe(204);
   expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', 'https://app.slack.com/archives/CTEST/p12346',

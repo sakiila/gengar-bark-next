@@ -212,13 +212,30 @@ export async function canShareShadowDraft(channel: string, user: string) {
   return false;
 }
 
-export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[], shadow = false) {
+export async function getInvestigationDmThread(user: string, channel: string, ts: string, before: string) {
+  const conversation = await botClient.conversations.open({ users: user });
+  if (conversation.channel?.id !== channel) return [];
+
+  const messages = [];
+  let cursor: string | undefined;
+  do {
+    const page = await botClient.conversations.replies({ channel, ts, latest: before, cursor });
+    messages.push(...(page.messages ?? []));
+    cursor = page.response_metadata?.next_cursor;
+  } while (cursor);
+  return messages;
+}
+
+export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[], shadow = false,
+  destination?: { dmChannel: string; dmThreadTs: string }) {
   const conversation = await botClient.conversations.open({ users: user });
   const channel = conversation.channel?.id;
   if (!channel?.startsWith('D')) throw new Error('Slack did not return a direct conversation');
+  if (destination && channel !== destination.dmChannel) throw new Error('Investigations must stay in the original DM');
 
   return botClient.chat.postMessage({
     channel,
+    ...(destination ? { thread_ts: destination.dmThreadTs, reply_broadcast: false } : {}),
     text: shadow ? 'Gengar 模拟回复' : 'Gengar 调查结果',
     unfurl_links: false,
     unfurl_media: false,
