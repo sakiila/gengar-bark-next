@@ -4,7 +4,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/event';
 import emojiChanged from '@/lib/events-handlers/emoji-changed';
 import { enqueueMention, releaseMention } from '@/lib/bob-agent/queue';
-import { acknowledgeMention, publishView, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
+import { acknowledgeMention, canShareShadowDraft, publishView, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
 import { monitorUserMessages } from '@/lib/events-handlers/message-monitor';
 import { redis } from '@/lib/upstash/upstash';
 
@@ -20,7 +20,7 @@ jest.mock('@/lib/events-handlers/message-monitor', () => ({ monitorUserMessages:
 jest.mock('@/lib/utils/logger', () => ({ logger: { scope: () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }) } }));
 jest.mock('@/lib/bob-agent/queue', () => ({ enqueueMention: jest.fn(), releaseMention: jest.fn(async () => {}) }));
 jest.mock('@/lib/slack/gengar-bolt', () => ({
-  acknowledgeMention: jest.fn(), publishView: jest.fn(), slackGroupIncludesUser: jest.fn(async () => false),
+  acknowledgeMention: jest.fn(), canShareShadowDraft: jest.fn(), publishView: jest.fn(), slackGroupIncludesUser: jest.fn(async () => false),
 }));
 jest.mock('@/lib/upstash/upstash', () => ({ redis: { eval: jest.fn(), get: jest.fn() } }));
 
@@ -31,6 +31,51 @@ const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 const linkEvent = (url = 'https://star.baobo.me/?v=relay-test') => ({
   type: 'event_callback',
   event: { type: 'link_shared', channel: 'C_TEST', message_ts: '123.456', links: [{ url }] },
+});
+
+describe('private mention mode', () => {
+  const shadow = {
+    BOB_AGENT_SHADOW: '1', BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
+    BOB_AGENT_USER_ID: 'UBOB', BOB_AGENT_BOT_USER_ID: 'UGENGAR', BOB_AGENT_WORKER_TOKEN: 'x'.repeat(32),
+  };
+  const original = { ...process.env };
+  const message = { type: 'message', channel_type: 'channel', channel: 'CANOTHER',
+    user: 'UCOLLEAGUE', ts: '123.456', thread_ts: '110.999', text: '<@UBOB> 请排查预约' };
+  const payload = { type: 'event_callback', team_id: 'TTEST', event_id: 'EvShadow', event: message };
+  beforeEach(() => Object.assign(process.env, shadow));
+  afterEach(() => {
+    for (const key of Object.keys(shadow)) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+  });
+
+  test.each([
+    message,
+    { ...message, type: 'app_mention', text: '<@UGENGAR> FYI' },
+  ])('silently queues direct mentions from a colleague in accessible channels', async event => {
+    jest.mocked(canShareShadowDraft).mockResolvedValue(true);
+    jest.mocked(enqueueMention).mockResolvedValue(true);
+    expect((await send({ ...payload, event })).response.statusCode).toBe(200);
+    expect(canShareShadowDraft).toHaveBeenCalledWith('CANOTHER', 'UBOB');
+    expect(enqueueMention).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'EvCANOTHERM123456', channel: 'CANOTHER', requester: 'UCOLLEAGUE', threadTs: '110.999', shadow: true,
+    }));
+    expect(acknowledgeMention).not.toHaveBeenCalled();
+  });
+
+  test('skips self-mentions, bots, plain text, group tags and inaccessible or externally shared channels', async () => {
+    jest.mocked(canShareShadowDraft).mockResolvedValue(false);
+    for (const change of [{ user: 'UBOB' }, { bot_id: 'BTEST' }, { text: '@Bob 排查' },
+      { text: '<!subteam^SGROUP> 排查' }, { text: '> <@UBOB> 排查' }]) {
+      expect((await send({ ...payload, event: { ...message, ...change } })).response.statusCode).toBe(200);
+    }
+    await send({ ...payload, is_ext_shared_channel: true });
+    await send(payload);
+    expect(canShareShadowDraft).toHaveBeenCalledTimes(1);
+    expect(enqueueMention).not.toHaveBeenCalled();
+    expect(acknowledgeMention).not.toHaveBeenCalled();
+  });
 });
 
 async function send(payload: object, extraHeaders: Record<string, string> = {}) {

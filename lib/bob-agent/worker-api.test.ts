@@ -3,7 +3,7 @@ import handler from '@/pages/api/gengar/bob-agent';
 import { completeMention, getLeasedMention, markPublication, reserveCard, saveCard, storeDraft } from './queue';
 import { saveHandoff } from './handoff';
 import { rememberThreadAnswer } from './thread-work';
-import { postBlockMessage, postEphemeralMessage, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
+import { canShareShadowDraft, postBlockMessage, postEphemeralMessage, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 
 jest.mock('./queue', () => ({
   claimMention: jest.fn(), completeMention: jest.fn(), getLeasedMention: jest.fn(), markPublication: jest.fn(), storeDraft: jest.fn(),
@@ -16,7 +16,7 @@ jest.mock('./handoff', () => ({
 jest.mock('./thread-work', () => ({ ...jest.requireActual('./thread-work'), rememberThreadAnswer: jest.fn() }));
 jest.mock('@/lib/slack/gengar-bolt', () => ({
   getThreadReplies: jest.fn(), postBlockMessage: jest.fn(), updateBlockMessage: jest.fn(),
-  sendInvestigationDm: jest.fn(), postEphemeralMessage: jest.fn(async () => ({ ok: true })),
+  canShareShadowDraft: jest.fn(), sendInvestigationDm: jest.fn(), postEphemeralMessage: jest.fn(async () => ({ ok: true })),
 }));
 
 const token = 'test-only-worker-token'.repeat(2);
@@ -54,6 +54,25 @@ test('rejects an unauthenticated worker before touching the queue', async () => 
   expect(await finish(submission, 'wrong')).toBe(401);
   expect(storeDraft).not.toHaveBeenCalled();
   expect(sendInvestigationDm).not.toHaveBeenCalled();
+});
+
+test.each([true, false])('sends a shadow reply only to Bob if channel access is still valid: %s', async allowed => {
+  jest.mocked(canShareShadowDraft).mockResolvedValueOnce(allowed);
+  jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, job: { ...job, shadow: true, channel: 'CANOTHER' } });
+  expect(await finish(submission)).toBe(204);
+  expect(canShareShadowDraft).toHaveBeenCalledWith('CANOTHER', 'UBOB');
+  if (allowed) {
+    expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB',
+      'https://app.slack.com/archives/CANOTHER/p12346?thread_ts=123.45',
+      [`模拟回复\n${draft.requesterReply}`, `依据\n${draft.requesterEvidence}`], true);
+  } else {
+    expect(sendInvestigationDm).not.toHaveBeenCalled();
+  }
+  expect(saveHandoff).not.toHaveBeenCalled();
+  expect(postBlockMessage).not.toHaveBeenCalled();
+  expect(updateBlockMessage).not.toHaveBeenCalled();
+  expect(postEphemeralMessage).not.toHaveBeenCalled();
+  expect(completeMention).toHaveBeenCalled();
 });
 
 test('delivers the saved draft to the configured person, regardless of caller-supplied recipient fields', async () => {

@@ -37,6 +37,11 @@ export default async function handler(
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
 
+    if (getPilotConfig()?.shadow && actionId !== homeDoneAction && actionId !== homeRefreshAction &&
+        (actionId.startsWith('bob_agent_') || payload.callback_id === delegateShortcut || callbackId === feedbackReasonCallback)) {
+      return res.status(verifySlackEvent(raw, req.headers) ? 200 : 403).end();
+    }
+
     if (actionId === recheckAction) {
       if (!verifySlackEvent(raw, req.headers) || !pilotExtras()) return res.status(403).end();
       const pilot = getPilotConfig();

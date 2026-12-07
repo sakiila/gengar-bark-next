@@ -13,7 +13,7 @@ import { forwardPetMatchLinkShared } from '@/lib/events-handlers/pet-match-link-
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getMentionJob, getPilotConfig } from '@/lib/bob-agent/intake';
 import { enqueueMention, releaseMention } from '@/lib/bob-agent/queue';
-import { acknowledgeMention, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
+import { acknowledgeMention, canShareShadowDraft, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
 import { pilotExtras, publishGengarHome } from '@/lib/bob-agent/home';
 import { queueFollowUp, reactForJob, validUser } from '@/lib/bob-agent/thread-work';
 import { rememberSearchToken } from '@/lib/bob-agent/case-search';
@@ -85,6 +85,20 @@ export default async function handler(
       return;
     }
     const pilot = getPilotConfig();
+    if (pilot?.shadow && type === 'event_callback' && req.body.team_id === pilot.team &&
+        (event?.type === 'app_mention' || (event?.type === 'message' && ['channel', 'group'].includes(event.channel_type)))) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      const job = await getMentionJob(req.body, pilot);
+      res.status(200).end();
+      if (job) {
+        try {
+          if (await canShareShadowDraft(job.channel, pilot.user) && await enqueueMention(job)) await releaseMention(job.id);
+        } catch {
+          log.warn('Could not queue private Gengar draft');
+        }
+      }
+      return;
+    }
     if (pilot && type === 'event_callback' && ['message', 'app_mention'].includes(req.body.event?.type) &&
         req.body.event.channel === pilot.channel) {
       if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();

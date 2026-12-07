@@ -6,7 +6,7 @@ import { inviteFeedback } from '@/lib/bob-agent/feedback';
 import { publishResultCard, requestedPrReview, verificationAction } from '@/lib/bob-agent/card';
 import { claimApproval, finishApproval, isApprovalResult, isApprovalSnapshot, oneClickApprovalAction, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { canShareShadowDraft, getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
 import { addHomeItem, pilotExtras } from '@/lib/bob-agent/home';
 import { followUpKinds, recheckAction, rememberThreadAnswer } from '@/lib/bob-agent/thread-work';
 import { findHistoricalCs } from '@/lib/bob-agent/case-search';
@@ -44,6 +44,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    if (pilot.shadow && ['claim-approval', 'finish-approval'].includes(req.body?.action)) return res.status(204).end();
     if (req.body?.action === 'claim-approval') {
       const login = req.body.login;
       if (typeof login !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}$/.test(login)) return res.status(400).end();
@@ -62,7 +63,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (req.body?.action === 'claim') {
       const next = await claimMention();
       if (!next) return res.status(204).end();
-      if (next.job.channel !== pilot.channel) return res.status(409).end();
+      if (!next.job.shadow && next.job.channel !== pilot.channel) return res.status(409).end();
+      if ((pilot.shadow && !next.job.shadow) ||
+          (next.job.shadow && !await canShareShadowDraft(next.job.channel, pilot.user))) {
+        await completeMention(next.job.id, next.lease);
+        return res.status(204).end();
+      }
       const [messages, historicalCases] = next.result ? [null, []] : await Promise.all([
         getThreadReplies(next.job.channel, next.job.threadTs), findHistoricalCs(next.job),
       ]);
@@ -71,7 +77,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         text: message.text?.slice(0, 1500),
       })) : null;
       const { originalText: _originalText, ...job } = next.job;
-      return res.status(200).json({ ...next, job, thread, historicalCases, approvalUrl: job.recheck ? undefined : requestedPrReview(job.text) });
+      return res.status(200).json({ ...next, job, thread, historicalCases,
+        approvalUrl: job.shadow || job.recheck ? undefined : requestedPrReview(job.text) });
     }
 
     const { action, id, lease, draft, stage } = req.body ?? {};
@@ -82,12 +89,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (action === 'progress') {
       if (typeof stage !== 'string' || !workerProgressStages.has(stage)) return res.status(400).end();
       const job = await getLeasedMention(id, lease);
-      if (!job || job.channel !== pilot.channel) return res.status(409).end();
+      if (!job || (!job.shadow && job.channel !== pilot.channel)) return res.status(409).end();
       return res.status(204).end();
     }
     if (action !== 'finish' || !isDraft(draft)) return res.status(400).end();
     const saved = await storeDraft(id, lease, draft);
-    if (!saved || saved.job.channel !== pilot.channel) return res.status(409).end();
+    if (!saved || (!saved.job.shadow && saved.job.channel !== pilot.channel)) return res.status(409).end();
+    if (saved.job.shadow || pilot.shadow) {
+      if (saved.job.shadow && !saved.dmSent && await canShareShadowDraft(saved.job.channel, pilot.user)) {
+        const { channel, threadTs, messageTs } = saved.job;
+        const sourceUrl = `https://app.slack.com/archives/${channel}/p${messageTs.replace('.', '')}?thread_ts=${threadTs}`;
+        const draft = saved.draft;
+        const reply = draft.status === 'ignored' ? '建议不回复。' : draft.status === 'failed' ? '这次没有查完。' :
+          draft.requesterReply?.trim() || draft.reply;
+        const sections = [`模拟回复\n${reply}`];
+        if (draft.requesterEvidence?.trim()) sections.push(`依据\n${draft.requesterEvidence.trim()}`);
+        await sendInvestigationDm(pilot.user, sourceUrl, sections, true);
+        await markPublication(id, lease, 'dmSent');
+      }
+      await completeMention(id, lease);
+      return res.status(204).end();
+    }
     if (saved.job.recheck && saved.draft.status === 'draft' && saved.draft.recheckUnchanged && saved.job.requester) {
       if (!saved.threadSent) {
         await markPublication(id, lease, 'threadSent');
