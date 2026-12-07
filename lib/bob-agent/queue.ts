@@ -14,6 +14,7 @@ export interface Draft {
   waitFor?: FollowUpKind;
   recheckUnchanged?: boolean;
   approvalSnapshot?: ApprovalSnapshot;
+  repairPrUrl?: string;
 }
 
 const prefix = 'gengar:bob-agent:v1:';

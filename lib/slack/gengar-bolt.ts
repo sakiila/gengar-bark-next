@@ -212,9 +212,25 @@ export async function canShareShadowDraft(channel: string, user: string) {
   return false;
 }
 
-export async function getInvestigationDmThread(user: string, channel: string, ts: string, before: string) {
+export async function isOwnerBotDm(user: string, channel: string) {
   const conversation = await botClient.conversations.open({ users: user });
-  if (conversation.channel?.id !== channel) return [];
+  return channel.startsWith('D') && conversation.channel?.id === channel;
+}
+
+export async function sendRepairDm(user: string, channel: string, threadTs: string, reply: string, prUrl?: string) {
+  if (!await isOwnerBotDm(user, channel)) throw new Error('Repair results must stay in the original DM');
+  return botClient.chat.postMessage({
+    channel, thread_ts: threadTs, reply_broadcast: false, text: 'Gengar PR 结果',
+    unfurl_links: false, unfurl_media: false,
+    blocks: [
+      { type: 'section', text: { type: 'plain_text', text: reply } },
+      ...(prUrl ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: `<${prUrl}|打开 Draft PR>` } }] : []),
+    ],
+  });
+}
+
+export async function getInvestigationDmThread(user: string, channel: string, ts: string, before: string) {
+  if (!await isOwnerBotDm(user, channel)) return [];
 
   const messages = [];
   let cursor: string | undefined;

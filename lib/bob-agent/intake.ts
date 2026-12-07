@@ -1,9 +1,10 @@
 export function getPilotConfig() {
   const { BOB_AGENT_TEAM_ID: team, BOB_AGENT_CHANNEL_ID: channel,
     BOB_AGENT_USER_ID: user, BOB_AGENT_WORKER_TOKEN: token, BOB_AGENT_BOT_USER_ID: botUser,
-    BOB_AGENT_USERGROUP_IDS: usergroupIds } = process.env;
+    BOB_AGENT_USERGROUP_IDS: usergroupIds, BOB_AGENT_REPAIR_REPO: repairRepo } = process.env;
   if (!team || !channel || !user || !token || token.length < 32) return null;
   return { team, channel, user, token, botUser, shadow: process.env.BOB_AGENT_SHADOW === '1',
+    repairRepo: /^[a-z\d][a-z\d-]*\/[a-z\d_][a-z\d_.-]*$/i.test(repairRepo ?? '') ? repairRepo : undefined,
     usergroups: new Set(usergroupIds?.split(/[\s,]+/).filter(id => /^S[A-Z0-9]+$/.test(id))) };
 }
 
@@ -17,6 +18,7 @@ export interface MentionJob {
   originalText?: string;
   shadow?: true;
   shadowFollowUp?: { dmChannel: string; dmThreadTs: string; previousDraft: string };
+  repair?: { repo: string };
   intent?: 'pr_review' | 'cs_ticket' | 'investigation';
   recheck?: { replyTs: string; previousAnswer: string };
 }
