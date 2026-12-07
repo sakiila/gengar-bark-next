@@ -14,6 +14,8 @@ Set `BOB_AGENT_PILOT_EXTRAS=1` to enable structured thread follow-ups, the messa
 
 ## Gengar configuration
 
+Set `BOB_AGENT_SHADOW=1` and subscribe to `message.channels` and `message.groups` for private draft observation. This mode accepts direct mentions of Bob or Gengar by other people in internal channels where both Bob and the app are members. Use `BOB_AGENT_BOT_USER_ID` for the installed bot's user ID. It sends Bob the proposed reply and source thread link by DM. Channel replies, reactions, and actions on previous pilot cards are paused while this mode is active.
+
 1. Set `BOB_AGENT_TEAM_ID`, `BOB_AGENT_CHANNEL_ID`, `BOB_AGENT_USER_ID` and `BOB_AGENT_WORKER_TOKEN` in the Gengar server environment. Generate a random token of at least 32 characters and share it only with the worker. Leaving these settings blank disables the pilot.
 2. Keep the installed Gengar app's existing HTTP Events API callback. Subscribe it to `message.groups`, verify `groups:history` and invite the bot into the configured private channel. The DM uses `im:write` and `chat:write`. Verify the live callback URL in Slack separately from the manifest.
 3. Gengar uses the existing Slack signing secret, bot token and Upstash Redis connection. A successful Slack acknowledgment follows enqueue. Jobs expire after 24 hours and can be picked up after the Mac reconnects. A checkout held by another worker becomes eligible again after ten minutes.

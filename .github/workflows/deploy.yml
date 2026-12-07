@@ -165,6 +165,7 @@ jobs:
               -e BOB_AGENT_USERGROUP_IDS \
               -e BOB_AGENT_WORKER_TOKEN \
               -e BOB_AGENT_PILOT_EXTRAS=1 \
+              -e BOB_AGENT_SHADOW=1 \
               -e BOB_AGENT_FEEDBACK_PERCENT=20 \
               --restart unless-stopped \
               -p 127.0.0.1:3001:3000 \

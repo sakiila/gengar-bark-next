@@ -199,18 +199,31 @@ export async function getThreadMessage(channel: string, threadTs: string, messag
   return result.messages?.find((message) => message.ts === messageTs)?.text;
 }
 
-export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[]) {
+export async function canShareShadowDraft(channel: string, user: string) {
+  const { channel: conversation } = await botClient.conversations.info({ channel });
+  if (!conversation?.is_member || conversation.is_ext_shared || conversation.is_pending_ext_shared ||
+      conversation.is_im || conversation.is_mpim) return false;
+  let cursor: string | undefined;
+  do {
+    const page = await botClient.conversations.members({ channel, cursor, limit: 200 });
+    if (page.members?.includes(user)) return true;
+    cursor = page.response_metadata?.next_cursor;
+  } while (cursor);
+  return false;
+}
+
+export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[], shadow = false) {
   const conversation = await botClient.conversations.open({ users: user });
   const channel = conversation.channel?.id;
   if (!channel?.startsWith('D')) throw new Error('Slack did not return a direct conversation');
 
   return botClient.chat.postMessage({
     channel,
-    text: 'Gengar 调查结果',
+    text: shadow ? 'Gengar 模拟回复' : 'Gengar 调查结果',
     unfurl_links: false,
     unfurl_media: false,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `<${sourceUrl}|查看原 Slack 消息>` } },
+      { type: 'section', text: { type: 'mrkdwn', text: `<${sourceUrl}|${shadow ? '查看原 thread' : '查看原 Slack 消息'}>` } },
       ...sections.map((text) => ({
         type: 'section' as const,
         text: { type: 'plain_text' as const, text },
