@@ -6,7 +6,7 @@ import { inviteFeedback } from '@/lib/bob-agent/feedback';
 import { publishResultCard, requestedPrReview, verificationAction } from '@/lib/bob-agent/card';
 import { claimApproval, finishApproval, isApprovalResult, isApprovalSnapshot, oneClickApprovalAction, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { canShareShadowDraft, getThreadReplies, postEphemeralMessage, sendInvestigationDm } from '@/lib/slack/gengar-bolt';
+import { canShareShadowDraft, getThreadReplies, isOwnerBotDm, postEphemeralMessage, sendInvestigationDm, sendRepairDm } from '@/lib/slack/gengar-bolt';
 import { addHomeItem, pilotExtras } from '@/lib/bob-agent/home';
 import { followUpKinds, recheckAction, rememberThreadAnswer } from '@/lib/bob-agent/thread-work';
 import { findHistoricalCs } from '@/lib/bob-agent/case-search';
@@ -28,6 +28,7 @@ function isDraft(value: any): value is Draft {
     (value.waitFor === undefined || followUpKinds.includes(value.waitFor)) &&
     (value.recheckUnchanged === undefined || typeof value.recheckUnchanged === 'boolean') &&
     (value.approvalSnapshot === undefined || isApprovalSnapshot(value.approvalSnapshot)) &&
+    (value.repairPrUrl === undefined || (typeof value.repairPrUrl === 'string' && value.repairPrUrl.length <= 200)) &&
     (value.status !== 'draft' || (value.findings.trim() && value.reply.trim()));
 }
 
@@ -63,6 +64,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (req.body?.action === 'claim') {
       const next = await claimMention();
       if (!next) return res.status(204).end();
+      if (next.job.repair) {
+        if (!pilot.shadow || next.job.repair.repo !== pilot.repairRepo || next.job.requester !== pilot.user ||
+            !await isOwnerBotDm(pilot.user, next.job.channel)) {
+          await completeMention(next.job.id, next.lease);
+          return res.status(204).end();
+        }
+        return res.status(200).json(next);
+      }
       if (!next.job.shadow && next.job.channel !== pilot.channel) return res.status(409).end();
       if ((pilot.shadow && !next.job.shadow) ||
           (next.job.shadow && !await canShareShadowDraft(next.job.channel, pilot.user))) {
@@ -95,6 +104,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (action !== 'finish' || !isDraft(draft)) return res.status(400).end();
     const saved = await storeDraft(id, lease, draft);
     if (!saved || (!saved.job.shadow && saved.job.channel !== pilot.channel)) return res.status(409).end();
+    if (saved.job.repair) {
+      if (pilot.shadow && saved.job.repair.repo === pilot.repairRepo && saved.job.requester === pilot.user && !saved.dmSent) {
+        const prefix = `https://github.com/${saved.job.repair.repo}/pull/`;
+        const link = saved.draft.repairPrUrl;
+        const prUrl = link?.startsWith(prefix) && /^[1-9]\d*$/.test(link.slice(prefix.length)) ? link : undefined;
+        await sendRepairDm(pilot.user, saved.job.channel, saved.job.threadTs, saved.draft.reply, prUrl);
+        await markPublication(id, lease, 'dmSent');
+      }
+      await completeMention(id, lease);
+      return res.status(204).end();
+    }
     if (saved.job.shadow || pilot.shadow) {
       if (saved.job.shadow && !saved.dmSent && await canShareShadowDraft(saved.job.channel, pilot.user)) {
         const { channel, threadTs, messageTs, shadowFollowUp } = saved.job;

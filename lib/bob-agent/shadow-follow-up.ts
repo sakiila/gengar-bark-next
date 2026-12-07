@@ -4,12 +4,12 @@ import { getInvestigationDmThread } from '@/lib/slack/gengar-bolt';
 const timestamp = /^\d+\.\d{6}$/;
 const sourceLink = /^<https:\/\/app\.slack\.com\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})\?thread_ts=(\d+\.\d{6})\|查看原 thread>$/;
 
-interface DmReply {
+interface OwnerDm {
   type?: string;
   channel_type?: string;
   channel: string;
   ts: string;
-  thread_ts: string;
+  thread_ts?: string;
   user: string;
   text: string;
   subtype?: string;
@@ -19,13 +19,34 @@ interface DmReply {
   hidden?: boolean;
 }
 
-export function isOwnerDmReply(event: Partial<DmReply> | undefined, owner: string): event is DmReply {
+export function isOwnerDm(event: Partial<OwnerDm> | undefined, owner: string): event is OwnerDm {
   return event?.type === 'message' && event.channel_type === 'im' && event.user === owner &&
     !event.subtype && !event.bot_id && !event.bot_profile && !event.app_id && !event.hidden &&
     typeof event.channel === 'string' && /^D[A-Z0-9]+$/.test(event.channel) &&
     typeof event.ts === 'string' && timestamp.test(event.ts) &&
-    typeof event.thread_ts === 'string' && timestamp.test(event.thread_ts) && Number(event.thread_ts) < Number(event.ts) &&
     typeof event.text === 'string' && Boolean(event.text.trim());
+}
+
+type DmReply = OwnerDm & { thread_ts: string };
+
+export function isOwnerDmReply(event: Partial<OwnerDm> | undefined, owner: string): event is DmReply {
+  return isOwnerDm(event, owner) && typeof event.thread_ts === 'string' &&
+    timestamp.test(event.thread_ts) && Number(event.thread_ts) < Number(event.ts);
+}
+
+export function getRepairJob(event: OwnerDm, repo: string): MentionJob | null {
+  const request = /^帮我开个[ \t]*PR(?:[\s:：，,。]+|$)([\s\S]*)$/i.exec(event.text.trim());
+  if (!request) return null;
+  return {
+    id: `EvRepair${event.channel}M${event.ts.replace('.', '')}`,
+    channel: event.channel,
+    requester: event.user,
+    messageTs: event.ts,
+    threadTs: isOwnerDmReply(event, event.user) ? event.thread_ts : event.ts,
+    text: request[1].trim().slice(0, 4000),
+    shadow: true,
+    repair: { repo },
+  };
 }
 
 export async function resolveShadowFollowUp(event: DmReply, botUser: string): Promise<{ job: MentionJob | null } | null> {

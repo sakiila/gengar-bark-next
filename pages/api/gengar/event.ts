@@ -13,11 +13,11 @@ import { forwardPetMatchLinkShared } from '@/lib/events-handlers/pet-match-link-
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getMentionJob, getPilotConfig } from '@/lib/bob-agent/intake';
 import { enqueueMention, releaseMention } from '@/lib/bob-agent/queue';
-import { acknowledgeMention, canShareShadowDraft, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
+import { acknowledgeMention, canShareShadowDraft, isOwnerBotDm, slackGroupIncludesUser } from '@/lib/slack/gengar-bolt';
 import { pilotExtras, publishGengarHome } from '@/lib/bob-agent/home';
 import { queueFollowUp, reactForJob, validUser } from '@/lib/bob-agent/thread-work';
 import { rememberSearchToken } from '@/lib/bob-agent/case-search';
-import { isOwnerDmReply, resolveShadowFollowUp } from '@/lib/bob-agent/shadow-follow-up';
+import { getRepairJob, isOwnerDm, isOwnerDmReply, resolveShadowFollowUp } from '@/lib/bob-agent/shadow-follow-up';
 
 // Slack signs the exact JSON bytes, including whitespace and escaped characters.
 export const config = { api: { bodyParser: false } };
@@ -86,6 +86,15 @@ export default async function handler(
       return;
     }
     const pilot = getPilotConfig();
+    if (pilot?.shadow && pilot.repairRepo && type === 'event_callback' && req.body.team_id === pilot.team &&
+        !req.body.is_ext_shared_channel && isOwnerDm(event, pilot.user)) {
+      const job = getRepairJob(event, pilot.repairRepo);
+      if (job) {
+        if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+        if (await isOwnerBotDm(pilot.user, job.channel) && await enqueueMention(job)) await releaseMention(job.id);
+        return res.status(200).end();
+      }
+    }
     if (pilot?.shadow && pilot.botUser && type === 'event_callback' && req.body.team_id === pilot.team &&
         !req.body.is_ext_shared_channel && isOwnerDmReply(event, pilot.user)) {
       if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();

@@ -1,5 +1,5 @@
 import { getInvestigationDmThread } from '@/lib/slack/gengar-bolt';
-import { isOwnerDmReply, resolveShadowFollowUp } from './shadow-follow-up';
+import { getRepairJob, isOwnerDm, isOwnerDmReply, resolveShadowFollowUp } from './shadow-follow-up';
 
 jest.mock('@/lib/slack/gengar-bolt', () => ({ getInvestigationDmThread: jest.fn() }));
 
@@ -21,6 +21,20 @@ test('only accepts ordinary owner messages already inside a one-on-one thread', 
   expect(isOwnerDmReply({ ...event, thread_ts: undefined }, 'UBOB')).toBe(false);
   expect(isOwnerDmReply({ ...event, channel_type: 'channel' }, 'UBOB')).toBe(false);
   expect(isOwnerDmReply({ ...event, bot_id: 'BBOT' }, 'UBOB')).toBe(false);
+});
+
+test('requires a literal repair command from the owner in a direct message', () => {
+  const repo = 'owner/test';
+  const direct = { ...event, thread_ts: undefined, text: '帮我开个 PR owner/test：修 README' };
+  if (!isOwnerDm(direct, 'UBOB')) throw new Error('Expected an owner DM');
+  expect(getRepairJob(direct, repo)).toMatchObject({
+    requester: 'UBOB', channel: 'DTEST', threadTs: direct.ts, text: 'owner/test：修 README', shadow: true, repair: { repo },
+  });
+  expect(isOwnerDm(direct, 'USOMEONEELSE')).toBe(false);
+  expect(isOwnerDm({ ...direct, channel_type: 'group' }, 'UBOB')).toBe(false);
+  expect(isOwnerDm({ ...direct, app_id: 'APPTEST' }, 'UBOB')).toBe(false);
+  expect(getRepairJob({ ...event, text: '他让我说「帮我开个 PR」' }, repo)).toBeNull();
+  expect(getRepairJob({ ...event, text: '帮我开个 PR owner/test：修 README' }, repo)?.threadTs).toBe(event.thread_ts);
 });
 
 test('uses the original case and the most recent preceding draft from Gengar', async () => {
