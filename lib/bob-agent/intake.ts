@@ -16,6 +16,7 @@ export interface MentionJob {
   text: string;
   originalText?: string;
   shadow?: true;
+  shadowFollowUp?: { dmChannel: string; dmThreadTs: string; previousDraft: string };
   intent?: 'pr_review' | 'cs_ticket' | 'investigation';
   recheck?: { replyTs: string; previousAnswer: string };
 }
