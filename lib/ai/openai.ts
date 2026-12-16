@@ -60,7 +60,9 @@ export async function getThird(messages: ChatCompletionMessageParam[]) {
   };
 
   try {
-    const response = await fetch(`${process.env.OPENAI_API_URL}/v1/chat/completions`, {
+    const baseURL = process.env.OPENAI_API_URL?.replace(/\/+$/, '');
+    const apiURL = baseURL?.endsWith('/v1') ? baseURL : `${baseURL}/v1`;
+    const response = await fetch(`${apiURL}/chat/completions`, {
       method: 'POST',
       headers: headers,
       body: JSON.stringify(params),

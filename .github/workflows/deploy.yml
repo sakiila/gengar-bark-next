@@ -61,7 +61,12 @@ jobs:
         env:
           ENV_CONTENT: ${{ secrets.ENV_PROD }}
         run: |
-          echo "$ENV_CONTENT" > .env
+          set -euo pipefail
+          umask 077
+          # AI credentials are passed to docker run, never to the image build.
+          printf '%s\n' "${ENV_CONTENT:?}" |
+            sed -E '/^[[:space:]]*(export[[:space:]]+)?OPENAI_API_(KEY|URL)[[:space:]]*=/d' > .env
+          printf 'OPENAI_API_KEY=build-only\nOPENAI_API_URL=https://build.invalid/v1\n' >> .env
 
       - name: Login to Registry
         uses: docker/login-action@v3
@@ -117,6 +122,8 @@ jobs:
       - name: Deploy
         uses: appleboy/ssh-action@master
         env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_URL: ${{ vars.OPENAI_API_URL }}
           GHCR_USERNAME: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BOB_AGENT_TEAM_ID: ${{ secrets.BOB_AGENT_TEAM_ID }}
@@ -130,9 +137,13 @@ jobs:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.HOST_USERNAME }}
           key: ${{ secrets.HOST_SSHKEY }}
-          envs: GHCR_USERNAME,GHCR_TOKEN,BOB_AGENT_TEAM_ID,BOB_AGENT_CHANNEL_ID,BOB_AGENT_USER_ID,BOB_AGENT_BOT_USER_ID,BOB_AGENT_USERGROUP_IDS,BOB_AGENT_WORKER_TOKEN,BOB_AGENT_REPAIR_REPO
+          envs: GHCR_USERNAME,GHCR_TOKEN,OPENAI_API_KEY,OPENAI_API_URL,BOB_AGENT_TEAM_ID,BOB_AGENT_CHANNEL_ID,BOB_AGENT_USER_ID,BOB_AGENT_BOT_USER_ID,BOB_AGENT_USERGROUP_IDS,BOB_AGENT_WORKER_TOKEN,BOB_AGENT_REPAIR_REPO
           script: |
             set -e
+
+            test -n "${OPENAI_API_KEY:?}"
+            test -n "${OPENAI_API_URL:?}"
+            export OPENAI_API_KEY OPENAI_API_URL
 
             # 创建应用目录
             mkdir -p /app/gengar-bark
@@ -159,6 +170,8 @@ jobs:
             docker run -d \
               --name gengar-bark \
               -e ANTIGRAVITY_RESET_SLACK_CHANNEL=C08JV0RLR6J \
+              -e OPENAI_API_KEY \
+              -e OPENAI_API_URL \
               -e BOB_AGENT_TEAM_ID \
               -e BOB_AGENT_CHANNEL_ID \
               -e BOB_AGENT_USER_ID \
