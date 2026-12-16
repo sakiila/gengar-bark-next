@@ -1,3 +1,4 @@
+import { answerBlocks, needsMarkdown, readMarkdownAnswer, withMarkdown } from '@/lib/slack/ai-markdown';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
@@ -180,9 +181,8 @@ export default async function handler(
           typeof threadTs !== 'string' || !/^\d+\.\d+$/.test(threadTs)) return res.status(403).end();
       res.status(200).end();
       const label = payload.actions[0].text?.text === '查看依据' ? '查看依据' : '怎么验证';
-      await postEphemeralMessage(pilot.channel, requester, label, [
-        { type: 'section', text: { type: 'plain_text', text: value } },
-      ], threadTs);
+      await withMarkdown(rich => postEphemeralMessage(pilot.channel, requester, label,
+        answerBlocks([value], rich && needsMarkdown(value)), threadTs));
       return;
     }
 
@@ -200,7 +200,9 @@ export default async function handler(
       if (!action) return res.status(403).end();
       const [, id, messageTs, threadTs] = action;
       const blocks = payload.message?.blocks;
-      const answer = Array.isArray(blocks) ? readCardAnswerBlock(blocks.find(block => block?.block_id === answerBlockId)) : undefined;
+      const answer = Array.isArray(blocks)
+        ? readMarkdownAnswer(blocks, answerBlockId) ?? readCardAnswerBlock(blocks.find(block => block?.block_id === answerBlockId))
+        : undefined;
       const replyTs = payload.message?.ts ?? payload.container?.message_ts;
       const source = isThread && answer !== undefined
         ? { messageTs, threadTs, answer, ...(validTs(replyTs) ? { replyTs } : {}) }

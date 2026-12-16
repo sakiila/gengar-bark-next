@@ -69,3 +69,22 @@ test('retains personal read access only from the bot-authored source block', asy
   ]);
   expect(await resolveShadowFollowUp(event, 'UBOT')).toMatchObject({ job: { shadowReader: 'UBOB' } });
 });
+
+test('combines Slack-translated headings, lists, links and code without including evidence', async () => {
+  const blocks = [
+    { ...original.blocks[0], block_id: 'shadow_owner_source' },
+    { type: 'context', block_id: 'gengar_answer', elements: [{ type: 'plain_text', text: '模拟回复' }] },
+    { type: 'header', text: { type: 'plain_text', text: 'Review' } },
+    { type: 'rich_text', elements: [
+      { type: 'rich_text_list', elements: [{ type: 'rich_text_section', elements: [
+        { type: 'link', text: 'PR', url: 'https://github.com' }, { type: 'text', text: ' ok' },
+      ] }] },
+      { type: 'rich_text_preformatted', elements: [{ type: 'text', text: 'foo()' }] },
+    ] },
+    { type: 'context', block_id: 'gengar_extra_1', elements: [{ type: 'plain_text', text: '依据' }] },
+    { type: 'markdown', text: 'separate evidence' },
+  ] as DmBlocks;
+  jest.mocked(getInvestigationDmThread).mockResolvedValue([{ ...original, blocks }]);
+  expect(await resolveShadowFollowUp(event, 'UBOT')).toMatchObject({ job: { shadowReader: 'UBOB',
+    shadowFollowUp: { previousDraft: 'Review\n- [PR](https://github.com) ok\nfoo()' } } });
+});

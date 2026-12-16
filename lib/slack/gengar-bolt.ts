@@ -1,3 +1,4 @@
+import { answerBlocks, withMarkdown } from './ai-markdown';
 import { App, LogLevel } from '@slack/bolt';
 import { ChannelService } from '../database/services/channel.service';
 import { Channel } from '@/lib/database/entities/Channel';
@@ -219,14 +220,14 @@ export async function isOwnerBotDm(user: string, channel: string) {
 
 export async function sendRepairDm(user: string, channel: string, threadTs: string, reply: string, prUrl?: string) {
   if (!await isOwnerBotDm(user, channel)) throw new Error('Repair results must stay in the original DM');
-  return botClient.chat.postMessage({
+  return withMarkdown(rich => botClient.chat.postMessage({
     channel, thread_ts: threadTs, reply_broadcast: false, text: 'Gengar PR 结果',
     unfurl_links: false, unfurl_media: false,
     blocks: [
-      { type: 'section', text: { type: 'plain_text', text: reply } },
+      ...answerBlocks([reply], rich),
       ...(prUrl ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: `<${prUrl}|打开 Draft PR>` } }] : []),
     ],
-  });
+  }));
 }
 
 export async function getInvestigationDmThread(user: string, channel: string, ts: string, before: string) {
@@ -249,7 +250,7 @@ export async function sendInvestigationDm(user: string, sourceUrl: string, secti
   if (!channel?.startsWith('D')) throw new Error('Slack did not return a direct conversation');
   if (destination && channel !== destination.dmChannel) throw new Error('Investigations must stay in the original DM');
 
-  return botClient.chat.postMessage({
+  return withMarkdown(rich => botClient.chat.postMessage({
     channel,
     ...(destination ? { thread_ts: destination.dmThreadTs, reply_broadcast: false } : {}),
     text: shadow ? 'Gengar 模拟回复' : 'Gengar 调查结果',
@@ -258,12 +259,9 @@ export async function sendInvestigationDm(user: string, sourceUrl: string, secti
     blocks: [
       { type: 'section', ...(ownerRead ? { block_id: 'shadow_owner_source' } : {}),
         text: { type: 'mrkdwn', text: `<${sourceUrl}|${shadow ? '查看原 thread' : '查看原 Slack 消息'}>` } },
-      ...sections.map((text) => ({
-        type: 'section' as const,
-        text: { type: 'plain_text' as const, text },
-      })),
+      ...answerBlocks(sections, rich),
     ],
-  });
+  }));
 }
 
 export async function sendHandoffDm(user: string, originalUrl: string, threadUrl: string, original: string, answer: string) {
@@ -271,7 +269,7 @@ export async function sendHandoffDm(user: string, originalUrl: string, threadUrl
   const channel = conversation.channel?.id;
   if (!channel?.startsWith('D')) return false;
 
-  const originalBlocks = [];
+  const originalBlocks: { type: string; text: { type: string; text: string } }[] = [];
   const characters = Array.from(original);
   for (let offset = 0; offset < characters.length; offset += 1400) {
     originalBlocks.push({
@@ -279,27 +277,29 @@ export async function sendHandoffDm(user: string, originalUrl: string, threadUrl
       text: { type: 'plain_text', text: characters.slice(offset, offset + 1400).join('') },
     });
   }
-  // Use one HTTP attempt. A network timeout cannot establish whether Slack posted the DM.
-  const response = await fetch('https://slack.com/api/chat.postMessage', {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-    headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      channel, text: '请求人工跟进', unfurl_links: false, unfurl_media: false,
-      blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: `*请求人工跟进*\n<${originalUrl}|原消息> · <${threadUrl}|打开 thread>` } },
-        { type: 'context', elements: [{ type: 'plain_text', text: '原消息' }] },
-        ...originalBlocks,
-        { type: 'section', text: { type: 'plain_text', text: `AI 回复\n${answer}` } },
-      ],
-    }),
+  const result = await withMarkdown(async rich => {
+    const response = await fetch('https://slack.com/api/chat.postMessage', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        channel, text: '请求人工跟进', unfurl_links: false, unfurl_media: false,
+        blocks: [
+          { type: 'section', text: { type: 'mrkdwn', text: `*请求人工跟进*\n<${originalUrl}|原消息> · <${threadUrl}|打开 thread>` } },
+          { type: 'context', elements: [{ type: 'plain_text', text: '原消息' }] },
+          ...originalBlocks,
+          ...answerBlocks([`AI 回复\n${answer}`], rich),
+        ],
+      }),
+    });
+    if (response.status === 429) return { ok: false };
+    if (!response.ok) throw new Error('Slack DM status could not be confirmed');
+    const { ok, error } = await response.json();
+    if (typeof ok !== 'boolean') throw new Error('Slack DM result could not be confirmed');
+    return { ok, error };
   });
-  if (response.status === 429) return false;
-  if (!response.ok) throw new Error('Slack DM status could not be confirmed');
-  const { ok } = await response.json();
-  if (typeof ok !== 'boolean') throw new Error('Slack DM result could not be confirmed');
-  return ok;
+  return result.ok;
 }
 
 /**

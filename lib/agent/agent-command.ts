@@ -1,3 +1,4 @@
+import { answerBlocks, withMarkdown } from '../slack/ai-markdown';
 /**
  * Agent Command for the AI Agent system.
  * Implements the Command interface to integrate the AI agent with the existing chat handler.
@@ -263,7 +264,7 @@ export class AgentCommand implements Command {
     if (blocks && blocks.length > 0) {
       await postBlockMessage(this.channel, this.ts, blocks);
     } else {
-      await postMessage(this.channel, this.ts, text);
+      await withMarkdown(rich => postBlockMessage(this.channel, this.ts, answerBlocks([text], rich), text));
     }
   }
 

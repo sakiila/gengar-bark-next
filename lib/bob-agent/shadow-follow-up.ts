@@ -1,3 +1,4 @@
+import { readMarkdownAnswer } from '@/lib/slack/ai-markdown';
 import type { MentionJob } from '@/lib/bob-agent/intake';
 import { getInvestigationDmThread } from '@/lib/slack/gengar-bolt';
 
@@ -65,7 +66,7 @@ export async function resolveShadowFollowUp(event: DmReply, botUser: string): Pr
     if (message.user !== botUser || message.text !== root.text || !(previousTs < ts && ts < Number(event.ts))) continue;
     const draft = message.blocks?.find(block => block.type === 'section' && block.text?.type === 'plain_text' &&
       /^(模拟回复|追问回复)\n/.test(block.text.text ?? ''));
-    const answer = draft?.text?.text?.replace(/^(模拟回复|追问回复)\n/, '').trim();
+    const answer = readMarkdownAnswer(message.blocks ?? []) ?? draft?.text?.text?.replace(/^(模拟回复|追问回复)\n/, '').trim();
     if (answer) {
       previousDraft = answer;
       previousTs = ts;

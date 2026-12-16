@@ -95,8 +95,8 @@ export class ResponseGenerator {
       return '';
     }
 
-    // Apply Slack markdown formatting
-    let formatted = this.applySlackMarkdown(text);
+    // Keep standard Markdown intact for Slack's native markdown block.
+    let formatted = text.replace(/\r\n/g, '\n');
 
     // Enforce character limit unless explicitly allowed
     if (!options?.allowLongResponse && formatted.length > MAX_RESPONSE_LENGTH) {
@@ -241,27 +241,6 @@ export class ResponseGenerator {
   // ============================================
   // Private Helper Methods
   // ============================================
-
-  /**
-   * Apply Slack-specific markdown formatting.
-   * Requirement 4.1: Format response using appropriate Slack markdown.
-   */
-  private applySlackMarkdown(text: string): string {
-    // Slack uses different markdown than standard:
-    // - *bold* instead of **bold**
-    // - _italic_ instead of *italic*
-    // - ~strikethrough~ is the same
-    // - `code` is the same
-    // - ```code block``` is the same
-    
-    // Convert standard markdown bold (**text**) to Slack bold (*text*)
-    let formatted = text.replace(/\*\*([^*]+)\*\*/g, '*$1*');
-    
-    // Ensure proper line breaks for Slack
-    formatted = formatted.replace(/\r\n/g, '\n');
-    
-    return formatted;
-  }
 
   /**
    * Truncate response to fit within character limit.

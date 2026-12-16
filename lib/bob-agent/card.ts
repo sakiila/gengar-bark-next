@@ -1,3 +1,4 @@
+import { markdownBlock, needsMarkdown, withMarkdown } from '@/lib/slack/ai-markdown';
 import { randomUUID } from 'node:crypto';
 import { getThreadReplies, postBlockMessage, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 import { reserveCard, saveCard } from './queue';
@@ -26,11 +27,14 @@ export function formatCardAnswer(answer: string) {
   return { text, fallback: escaped };
 }
 
-function resultCard<T>(blockId: string, actionBlockId: string, answer: string, buttons: T[]) {
+function resultCard<T>(blockId: string, actionBlockId: string, answer: string, buttons: T[], rich: boolean) {
   const formatted = formatCardAnswer(answer);
   return {
     blocks: [
-      answerLayout(blockId, { type: 'section', text: formatted.text }),
+      ...(rich && needsMarkdown(answer) ? [
+        { type: 'context', block_id: blockId, elements: [{ type: 'plain_text', text: 'Gengar' }] },
+        markdownBlock(answer),
+      ] : [answerLayout(blockId, { type: 'section', text: rich ? formatted.text : { type: 'plain_text', text: answer } })]),
       { type: 'actions', block_id: actionBlockId, elements: buttons },
     ],
     text: formatted.fallback,
@@ -55,10 +59,14 @@ export async function publishResultCard<T>(job: MentionJob, blockId: string, ans
   const lease = randomUUID();
   const reservation = await reserveCard(job.id, lease);
   const actionBlockId = `bob_agent_result_${job.id}`;
-  const card = resultCard(blockId, actionBlockId, answer, buttons);
+  const render = (rich: boolean) => resultCard(blockId, actionBlockId, answer, buttons, rich);
   if (reservation.ts) {
     // Also handles cards created before the native status rollout.
-    await updateBlockMessage(job.channel, reservation.ts, card.blocks, card.text);
+    const existing = reservation.ts;
+    await withMarkdown(rich => {
+      const card = render(rich);
+      return updateBlockMessage(job.channel, existing, card.blocks, card.text);
+    });
     return reservation.ts;
   }
   if (!reservation.create) return undefined;
@@ -70,7 +78,10 @@ export async function publishResultCard<T>(job: MentionJob, blockId: string, ans
       message.bot_id && message.blocks?.some(block => block.block_id === actionBlockId))?.ts;
   }
   if (!ts) {
-    const posted = await postBlockMessage(job.channel, job.threadTs, card.blocks, card.text);
+    const posted = await withMarkdown(rich => {
+      const card = render(rich);
+      return postBlockMessage(job.channel, job.threadTs, card.blocks, card.text);
+    });
     ts = posted.ts;
   }
   return ts && await saveCard(job.id, lease, ts) ? ts : undefined;
