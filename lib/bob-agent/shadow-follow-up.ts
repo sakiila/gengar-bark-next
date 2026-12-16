@@ -81,6 +81,7 @@ export async function resolveShadowFollowUp(event: DmReply, botUser: string): Pr
     text: event.text.trim().slice(0, 4000),
     requester: event.user,
     shadow: true,
+    ...(link?.block_id === 'shadow_owner_source' ? { shadowReader: event.user } : {}),
     shadowFollowUp: { dmChannel: event.channel, dmThreadTs: event.thread_ts, previousDraft },
   } };
 }

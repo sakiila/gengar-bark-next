@@ -62,3 +62,10 @@ test('a genuine draft whose source is missing is handled silently', async () => 
   jest.mocked(getInvestigationDmThread).mockResolvedValue([{ ...original, blocks: original.blocks.slice(1) }]);
   expect(await resolveShadowFollowUp(event, 'UBOT')).toEqual({ job: null });
 });
+
+test('retains personal read access only from the bot-authored source block', async () => {
+  jest.mocked(getInvestigationDmThread).mockResolvedValue([
+    { ...original, blocks: [{ ...original.blocks[0], block_id: 'shadow_owner_source' }, original.blocks[1]] },
+  ]);
+  expect(await resolveShadowFollowUp(event, 'UBOT')).toMatchObject({ job: { shadowReader: 'UBOB' } });
+});

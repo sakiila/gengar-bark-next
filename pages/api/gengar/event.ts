@@ -86,6 +86,13 @@ export default async function handler(
       return;
     }
     const pilot = getPilotConfig();
+    // User subscriptions must never fall through to public pilot or forwarding handlers.
+    if (type === 'event_callback' && event?.type === 'message' && ['channel', 'group'].includes(event.channel_type) &&
+        Array.isArray(req.body.authorizations) && req.body.authorizations.some((auth: any) => auth?.is_bot === false) &&
+        (!pilot?.shadow || req.body.team_id !== pilot.team)) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      return res.status(200).end();
+    }
     if (pilot?.shadow && pilot.repairRepo && type === 'event_callback' && req.body.team_id === pilot.team &&
         !req.body.is_ext_shared_channel && isOwnerDm(event, pilot.user)) {
       const job = getRepairJob(event, pilot.repairRepo);
@@ -112,7 +119,8 @@ export default async function handler(
       res.status(200).end();
       if (job) {
         try {
-          if (await canShareShadowDraft(job.channel, pilot.user) && await enqueueMention(job)) await releaseMention(job.id);
+          if ((job.shadowReader === pilot.user || await canShareShadowDraft(job.channel, pilot.user)) &&
+              await enqueueMention(job)) await releaseMention(job.id);
         } catch {
           log.warn('Could not queue private Gengar draft');
         }

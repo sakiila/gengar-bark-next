@@ -1,9 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import handler from '@/pages/api/gengar/bob-agent';
-import { completeMention, getLeasedMention, markPublication, reserveCard, saveCard, storeDraft } from './queue';
+import { claimMention, completeMention, getLeasedMention, markPublication, reserveCard, saveCard, storeDraft } from './queue';
 import { saveHandoff } from './handoff';
 import { rememberThreadAnswer } from './thread-work';
 import { canShareShadowDraft, postBlockMessage, postEphemeralMessage, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
+
+const mockIdentity = jest.fn();
+const mockReplies = jest.fn();
+jest.mock('@slack/web-api', () => ({
+  WebClient: jest.fn(() => ({ auth: { test: mockIdentity }, conversations: { replies: mockReplies } })),
+}));
 
 jest.mock('./queue', () => ({
   claimMention: jest.fn(), completeMention: jest.fn(), getLeasedMention: jest.fn(), markPublication: jest.fn(), storeDraft: jest.fn(),
@@ -25,13 +31,13 @@ const draft = { status: 'draft' as const, findings: 'Found the code path', reply
 const submission = { action: 'finish', id: 'EvTest', lease: 'a'.repeat(36), draft };
 const job = { id: 'EvTest', channel: 'CTEST', requester: 'UREQUESTER', threadTs: '123.45', messageTs: '123.46', text: 'Test' };
 const saved = { job, draft, dmSent: false, threadSent: false };
-const config = { BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
+const config = { BOB_AGENT_SHADOW: '0', SLACK_USER_TOKEN: 'test-owner-token', BOB_AGENT_TEAM_ID: 'TTEST', BOB_AGENT_CHANNEL_ID: 'CTEST',
   BOB_AGENT_USER_ID: 'UBOB', BOB_AGENT_WORKER_TOKEN: token, BOB_AGENT_PILOT_EXTRAS: '0' };
 const original = { ...process.env };
 
-async function finish(body: object, auth = token) {
+async function finish(body: object, auth = token, json = jest.fn()) {
   const req = { method: 'POST', body, headers: { authorization: `Bearer ${auth}` } };
-  const res = { status: jest.fn().mockReturnThis(), end: jest.fn(), setHeader: jest.fn() };
+  const res = { json, status: jest.fn().mockReturnThis(), end: jest.fn(), setHeader: jest.fn() };
   await handler(req as NextApiRequest, res as unknown as NextApiResponse);
   return res.status.mock.calls[0][0];
 }
@@ -228,4 +234,46 @@ test('keeps the result eligible for retry when Slack delivery fails', async () =
   jest.mocked(sendInvestigationDm).mockRejectedValueOnce(new Error('Slack unavailable'));
   expect(await finish(submission)).toBe(503);
   expect(completeMention).not.toHaveBeenCalled();
+});
+
+describe('owner-authorized private channel without Gengar', () => {
+  const privateJob = { ...job, channel: 'CPRIVATE', shadow: true as const, shadowReader: 'UBOB' };
+  beforeEach(() => {
+    process.env.BOB_AGENT_SHADOW = '1';
+    mockIdentity.mockResolvedValue({ user_id: 'UBOB', team_id: 'TTEST' });
+    mockReplies.mockResolvedValue({ messages: [{ ts: job.threadTs, user: 'UCOLLEAGUE', text: 'source' }] });
+    jest.mocked(claimMention).mockResolvedValue({ job: privateJob, result: null, lease: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' });
+    jest.mocked(storeDraft).mockResolvedValue({ ...saved, job: privateJob });
+  });
+
+  test('reads the source for the worker and rechecks access before DM only', async () => {
+    const json = jest.fn();
+    expect(await finish({ action: 'claim' }, token, json)).toBe(200);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      thread: [{ author: 'UCOLLEAGUE', text: 'source' }], approvalUrl: undefined,
+    }));
+    expect(await finish({ ...submission, user: 'UOTHER' })).toBe(204);
+    expect(mockReplies).toHaveBeenCalledTimes(2);
+    expect(mockReplies).toHaveBeenLastCalledWith(expect.objectContaining({ channel: 'CPRIVATE', ts: job.threadTs, limit: 1 }));
+    expect(canShareShadowDraft).not.toHaveBeenCalled();
+    expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', expect.any(String), expect.any(Array), true, undefined, true);
+    expect(postBlockMessage).not.toHaveBeenCalled();
+    expect(postEphemeralMessage).not.toHaveBeenCalled();
+    expect(updateBlockMessage).not.toHaveBeenCalled();
+    expect(saveHandoff).not.toHaveBeenCalled();
+  });
+
+  test.each([['UOTHER', 'TTEST'], ['UBOB', 'TOTHER']])('rejects mismatched identity %s %s', async (user_id, team_id) => {
+    mockIdentity.mockResolvedValue({ user_id, team_id });
+    expect(await finish({ action: 'claim' })).toBe(204);
+    expect(mockReplies).not.toHaveBeenCalled();
+    expect(completeMention).toHaveBeenCalled();
+  });
+
+  test('drops the draft if Slack access was revoked', async () => {
+    mockReplies.mockRejectedValueOnce({ data: { error: 'channel_not_found' } });
+    expect(await finish(submission)).toBe(204);
+    expect(sendInvestigationDm).not.toHaveBeenCalled();
+    expect(postBlockMessage).not.toHaveBeenCalled();
+  });
 });

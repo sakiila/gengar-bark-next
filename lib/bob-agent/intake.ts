@@ -17,6 +17,7 @@ export interface MentionJob {
   text: string;
   originalText?: string;
   shadow?: true;
+  shadowReader?: string;
   shadowFollowUp?: { dmChannel: string; dmThreadTs: string; previousDraft: string };
   repair?: { repo: string };
   intent?: 'pr_review' | 'cs_ticket' | 'investigation';
@@ -50,6 +51,11 @@ export async function getMentionJob(payload: any, config: NonNullable<ReturnType
     .split('\n').filter((line: string) => !/^\s*(?:>|&gt;)/.test(line)).join('\n');
   const users = Array.from(visibleText.matchAll(userMention), ([, id]) => id);
   if (config.shadow && !users.some(user => user === config.user || user === config.botUser)) return null;
+  // Only a signed, internal user subscription for this owner can enable personal reads.
+  const ownerEvent = config.shadow && event.type === 'message' && payload.is_ext_shared_channel === false &&
+    users.includes(config.user) && Array.isArray(payload.authorizations) &&
+    payload.authorizations.some((auth: any) => auth?.is_bot === false && auth.user_id === config.user &&
+      auth.team_id === config.team);
   const groups = Array.from(new Set(Array.from(visibleText.matchAll(groupMention), ([, id]) => id))).slice(0, 8);
   const request = visibleText.replace(userMention, '').replace(groupMention, '').trim()
     .replace(/^本地测试[\s:：]*/, '').trim();
@@ -83,6 +89,7 @@ export async function getMentionJob(payload: any, config: NonNullable<ReturnType
     text: event.text.slice(0, 4000),
     intent,
     ...(config.shadow ? { shadow: true as const } : {}),
+    ...(ownerEvent ? { shadowReader: config.user } : {}),
     ...(event.text.length > 4000 ? { originalText: event.text.slice(0, 40000) } : {}),
   };
 }

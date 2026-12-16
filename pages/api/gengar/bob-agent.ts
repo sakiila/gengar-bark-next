@@ -1,12 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { readShadowSource } from '@/lib/bob-agent/shadow-source';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, pilotHandoffAction, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
 import { inviteFeedback } from '@/lib/bob-agent/feedback';
 import { publishResultCard, requestedPrReview, verificationAction } from '@/lib/bob-agent/card';
 import { claimApproval, finishApproval, isApprovalResult, isApprovalSnapshot, oneClickApprovalAction, sendApprovalFeedback } from '@/lib/bob-agent/approval';
 import { claimMention, completeMention, getLeasedMention, markPublication, storeDraft, type Draft } from '@/lib/bob-agent/queue';
-import { canShareShadowDraft, getThreadReplies, isOwnerBotDm, postEphemeralMessage, sendInvestigationDm, sendRepairDm } from '@/lib/slack/gengar-bolt';
+import { getThreadReplies, isOwnerBotDm, postEphemeralMessage, sendInvestigationDm, sendRepairDm } from '@/lib/slack/gengar-bolt';
 import { addHomeItem, pilotExtras } from '@/lib/bob-agent/home';
 import { followUpKinds, recheckAction, rememberThreadAnswer } from '@/lib/bob-agent/thread-work';
 import { findHistoricalCs } from '@/lib/bob-agent/case-search';
@@ -73,13 +74,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(200).json(next);
       }
       if (!next.job.shadow && next.job.channel !== pilot.channel) return res.status(409).end();
-      if ((pilot.shadow && !next.job.shadow) ||
-          (next.job.shadow && !await canShareShadowDraft(next.job.channel, pilot.user))) {
+      const source = next.job.shadow ? await readShadowSource(next.job, pilot, !next.result) : undefined;
+      if ((pilot.shadow && !next.job.shadow) || source === null) {
         await completeMention(next.job.id, next.lease);
         return res.status(204).end();
       }
       const [messages, historicalCases] = next.result ? [null, []] : await Promise.all([
-        getThreadReplies(next.job.channel, next.job.threadTs), findHistoricalCs(next.job),
+        source ?? getThreadReplies(next.job.channel, next.job.threadTs), findHistoricalCs(next.job),
       ]);
       const thread = Array.isArray(messages) ? (messages.length > 24 ? [messages[0], ...messages.slice(-23)] : messages).map((message) => ({
         author: message.user,
@@ -116,7 +117,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(204).end();
     }
     if (saved.job.shadow || pilot.shadow) {
-      if (saved.job.shadow && !saved.dmSent && await canShareShadowDraft(saved.job.channel, pilot.user)) {
+      if (saved.job.shadow && !saved.dmSent && await readShadowSource(saved.job, pilot, false)) {
         const { channel, threadTs, messageTs, shadowFollowUp } = saved.job;
         const sourceUrl = `https://app.slack.com/archives/${channel}/p${messageTs.replace('.', '')}?thread_ts=${threadTs}`;
         const draft = saved.draft;
@@ -127,6 +128,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (draft.requesterEvidence?.trim()) sections.push(`依据\n${draft.requesterEvidence.trim()}`);
         if (shadowFollowUp) {
           await sendInvestigationDm(pilot.user, sourceUrl, sections, true, shadowFollowUp);
+        } else if (saved.job.shadowReader) {
+          await sendInvestigationDm(pilot.user, sourceUrl, sections, true, undefined, true);
         } else {
           await sendInvestigationDm(pilot.user, sourceUrl, sections, true);
         }

@@ -46,6 +46,8 @@ oauth_config:
     - https://gengar-bark-next.vercel.app/api/path
   scopes:
     user:
+      - channels:history
+      - groups:history
       - users.profile:read
       - users.profile:write
     bot:
@@ -67,6 +69,9 @@ oauth_config:
 settings:
   event_subscriptions:
     request_url: https://gengar-bark-next.vercel.app/api/event
+    user_events:
+      - message.channels
+      - message.groups
     bot_events:
       - app_mention
       - message.groups

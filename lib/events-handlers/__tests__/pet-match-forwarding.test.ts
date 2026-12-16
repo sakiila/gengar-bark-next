@@ -64,6 +64,31 @@ describe('private mention mode', () => {
     expect(acknowledgeMention).not.toHaveBeenCalled();
   });
 
+  test.each(['group', 'channel'])('queues a signed owner subscription without bot membership (%s)', async channel_type => {
+    const owner = { user_id: 'UBOB', team_id: 'TTEST', is_bot: false };
+    const body = { ...payload, event: { ...message, channel_type }, is_ext_shared_channel: false, authorizations: [owner] };
+    jest.mocked(canShareShadowDraft).mockResolvedValue(false);
+    jest.mocked(enqueueMention).mockResolvedValue(true);
+    await send(body);
+    expect(canShareShadowDraft).not.toHaveBeenCalled();
+    expect(enqueueMention).toHaveBeenCalledWith(expect.objectContaining({ shadowReader: 'UBOB', shadow: true }));
+    for (const patch of [{ is_ext_shared_channel: true }, { authorizations: [{ ...owner, user_id: 'UOTHER' }] },
+      { authorizations: [{ ...owner, is_bot: true }] }, { event: { ...message, text: '<@UGENGAR> hello' } },
+      { event: { ...message, text: 'unrelated' } }]) await send({ ...body, ...patch });
+    expect(enqueueMention).toHaveBeenCalledTimes(1);
+    expect(acknowledgeMention).not.toHaveBeenCalled();
+    expect(monitorUserMessages).not.toHaveBeenCalled();
+  });
+
+  test('never forwards user subscriptions if shadow mode is disabled', async () => {
+    process.env.BOB_AGENT_SHADOW = '0';
+    await send({ ...payload, authorizations: [{ user_id: 'UBOB', team_id: 'TTEST', is_bot: false }],
+      event: { ...message, channel: 'CTEST', channel_type: 'group' } });
+    expect(enqueueMention).not.toHaveBeenCalled();
+    expect(monitorUserMessages).not.toHaveBeenCalled();
+    expect(acknowledgeMention).not.toHaveBeenCalled();
+  });
+
   test('skips self-mentions, bots, plain text, group tags and inaccessible or externally shared channels', async () => {
     jest.mocked(canShareShadowDraft).mockResolvedValue(false);
     for (const change of [{ user: 'UBOB' }, { bot_id: 'BTEST' }, { text: '@Bob 排查' },
