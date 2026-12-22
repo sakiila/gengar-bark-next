@@ -180,6 +180,7 @@ jobs:
               -e BOB_AGENT_REPAIR_REPO \
               -e BOB_AGENT_WORKER_TOKEN \
               -e BOB_AGENT_PILOT_EXTRAS=1 \
+              -e BOB_AGENT_CONFIRM=1 \
               -e BOB_AGENT_SHADOW=1 \
               -e BOB_AGENT_FEEDBACK_PERCENT=20 \
               --restart unless-stopped \

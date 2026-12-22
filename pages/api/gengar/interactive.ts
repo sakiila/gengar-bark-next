@@ -1,6 +1,7 @@
 import { answerBlocks, needsMarkdown, readMarkdownAnswer, withMarkdown } from '@/lib/slack/ai-markdown';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { verifySlackEvent } from '@/lib/slack/verify-event';
+import { handleClick, sendAction, skipAction, validClick } from '@/lib/bob-agent/confirm';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, handoffAction, handleHandoff, pilotHandoffAction, threadHandoffAction } from '@/lib/bob-agent/handoff';
 import { acknowledgeFeedback, feedbackAction, feedbackReasonCallback, openFeedbackReason, saveFeedback, saveFeedbackReason } from '@/lib/bob-agent/feedback';
@@ -37,6 +38,14 @@ export default async function handler(
     const payload = JSON.parse(req.body.payload);
     const actionId = payload.actions?.[0]?.action_id || '';
     const callbackId = payload.view?.callback_id || '';
+
+    if (actionId === sendAction || actionId === skipAction) {
+      const pilot = getPilotConfig();
+      if (!verifySlackEvent(raw, req.headers) || !pilot || !validClick(payload, pilot)) return res.status(403).end();
+      res.status(200).end();
+      await handleClick(payload, pilot).catch(() => console.error('Gengar confirmation could not be completed'));
+      return;
+    }
 
     if (getPilotConfig()?.shadow && actionId !== homeDoneAction && actionId !== homeRefreshAction &&
         (actionId.startsWith('bob_agent_') || payload.callback_id === delegateShortcut || callbackId === feedbackReasonCallback)) {

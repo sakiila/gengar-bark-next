@@ -53,7 +53,7 @@ export function getRepairJob(event: OwnerDm, repo: string): MentionJob | null {
 export async function resolveShadowFollowUp(event: DmReply, botUser: string): Promise<{ job: MentionJob | null } | null> {
   const messages = await getInvestigationDmThread(event.user, event.channel, event.thread_ts, event.ts);
   const root = messages.find(message => message.ts === event.thread_ts);
-  if (root?.user !== botUser || root.text !== 'Gengar 模拟回复') return null;
+  if (root?.user !== botUser || !['Gengar 模拟回复', 'Gengar 回复草稿'].includes(root.text ?? '')) return null;
 
   const link = root.blocks?.find(block => block.type === 'section' && block.text?.type === 'mrkdwn');
   const source = link?.text?.text?.match(sourceLink);
@@ -63,10 +63,10 @@ export async function resolveShadowFollowUp(event: DmReply, botUser: string): Pr
   let previousTs = 0;
   for (const message of messages) {
     const ts = Number(message.ts);
-    if (message.user !== botUser || message.text !== root.text || !(previousTs < ts && ts < Number(event.ts))) continue;
+    if (message.user !== botUser || !['Gengar 模拟回复', 'Gengar 回复草稿'].includes(message.text ?? '') || !(previousTs < ts && ts < Number(event.ts))) continue;
     const draft = message.blocks?.find(block => block.type === 'section' && block.text?.type === 'plain_text' &&
-      /^(模拟回复|追问回复)\n/.test(block.text.text ?? ''));
-    const answer = readMarkdownAnswer(message.blocks ?? []) ?? draft?.text?.text?.replace(/^(模拟回复|追问回复)\n/, '').trim();
+      /^(模拟回复|回复草稿|追问回复)\n/.test(block.text.text ?? ''));
+    const answer = readMarkdownAnswer(message.blocks ?? []) ?? draft?.text?.text?.replace(/^(模拟回复|回复草稿|追问回复)\n/, '').trim();
     if (answer) {
       previousDraft = answer;
       previousTs = ts;

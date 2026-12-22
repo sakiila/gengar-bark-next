@@ -5,6 +5,7 @@ import { saveHandoff } from './handoff';
 import { rememberThreadAnswer } from './thread-work';
 import { canShareShadowDraft, postBlockMessage, postEphemeralMessage, sendInvestigationDm, updateBlockMessage } from '@/lib/slack/gengar-bolt';
 
+jest.mock('@/lib/upstash/upstash', () => ({ redis: { set: jest.fn() } }));
 const mockIdentity = jest.fn();
 const mockReplies = jest.fn();
 jest.mock('@slack/web-api', () => ({
@@ -276,4 +277,22 @@ describe('owner-authorized private channel without Gengar', () => {
     expect(sendInvestigationDm).not.toHaveBeenCalled();
     expect(postBlockMessage).not.toHaveBeenCalled();
   });
+});
+
+test('confirm mode offers only the public answer for an internal channel outside the pilot', async () => {
+  process.env.BOB_AGENT_SHADOW = '1';
+  process.env.BOB_AGENT_CONFIRM = '1';
+  const set = require('@/lib/upstash/upstash').redis.set.mockResolvedValue('OK');
+  try {
+    jest.mocked(canShareShadowDraft).mockResolvedValueOnce(true);
+    jest.mocked(storeDraft).mockResolvedValueOnce({ ...saved, job: { ...job, shadow: true, channel: 'CANOTHER' } });
+    expect(await finish(submission)).toBe(204);
+    expect(sendInvestigationDm).toHaveBeenCalledWith('UBOB', expect.any(String),
+      [`回复草稿\n${draft.requesterReply}`, `依据\n${draft.requesterEvidence}`], true, undefined, false, expect.any(Array));
+    expect(set.mock.calls[0][1]).toEqual({ user: 'UBOB', team: 'TTEST', channel: 'CANOTHER',
+      threadTs: job.threadTs, reply: draft.requesterReply });
+    expect(postBlockMessage).not.toHaveBeenCalled();
+  } finally {
+    delete process.env.BOB_AGENT_CONFIRM;
+  }
 });

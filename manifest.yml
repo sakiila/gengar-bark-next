@@ -46,6 +46,7 @@ oauth_config:
     - https://gengar-bark-next.vercel.app/api/path
   scopes:
     user:
+      - chat:write
       - channels:history
       - groups:history
       - users.profile:read

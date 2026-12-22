@@ -244,7 +244,7 @@ export async function getInvestigationDmThread(user: string, channel: string, ts
 }
 
 export async function sendInvestigationDm(user: string, sourceUrl: string, sections: string[], shadow = false,
-  destination?: { dmChannel: string; dmThreadTs: string }, ownerRead = false) {
+  destination?: { dmChannel: string; dmThreadTs: string }, ownerRead = false, controls: any[] = []) {
   const conversation = await botClient.conversations.open({ users: user });
   const channel = conversation.channel?.id;
   if (!channel?.startsWith('D')) throw new Error('Slack did not return a direct conversation');
@@ -253,13 +253,14 @@ export async function sendInvestigationDm(user: string, sourceUrl: string, secti
   return withMarkdown(rich => botClient.chat.postMessage({
     channel,
     ...(destination ? { thread_ts: destination.dmThreadTs, reply_broadcast: false } : {}),
-    text: shadow ? 'Gengar 模拟回复' : 'Gengar 调查结果',
+    text: controls.length ? 'Gengar 回复草稿' : shadow ? 'Gengar 模拟回复' : 'Gengar 调查结果',
     unfurl_links: false,
     unfurl_media: false,
     blocks: [
       { type: 'section', ...(ownerRead ? { block_id: 'shadow_owner_source' } : {}),
         text: { type: 'mrkdwn', text: `<${sourceUrl}|${shadow ? '查看原 thread' : '查看原 Slack 消息'}>` } },
       ...answerBlocks(sections, rich),
+      ...controls,
     ],
   }));
 }

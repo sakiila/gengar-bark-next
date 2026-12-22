@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { preparePreview } from '@/lib/bob-agent/confirm';
 import { readShadowSource } from '@/lib/bob-agent/shadow-source';
 import { getPilotConfig } from '@/lib/bob-agent/intake';
 import { answerBlockId, pilotHandoffAction, saveHandoff, threadHandoffAction } from '@/lib/bob-agent/handoff';
@@ -126,7 +127,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           draft.requesterReply?.trim() || draft.reply;
         const sections = [`${shadowFollowUp ? '追问回复' : '模拟回复'}\n${reply}`];
         if (draft.requesterEvidence?.trim()) sections.push(`依据\n${draft.requesterEvidence.trim()}`);
-        if (shadowFollowUp) {
+        if (pilot.shadow && process.env.BOB_AGENT_CONFIRM === '1' && !shadowFollowUp &&
+            draft.status === 'draft' && draft.requesterReply?.trim()) {
+          sections[0] = `回复草稿\n${reply}`;
+          const controls = await preparePreview(pilot, saved.job, reply);
+          await sendInvestigationDm(pilot.user, sourceUrl, sections, true, undefined, !!saved.job.shadowReader, controls);
+        } else if (shadowFollowUp) {
           await sendInvestigationDm(pilot.user, sourceUrl, sections, true, shadowFollowUp);
         } else if (saved.job.shadowReader) {
           await sendInvestigationDm(pilot.user, sourceUrl, sections, true, undefined, true);
