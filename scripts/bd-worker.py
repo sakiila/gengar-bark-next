@@ -34,6 +34,7 @@ class Worker:
         self.cfg, self.db = cfg, db
         self.db.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, issue TEXT)')
         self.http = urllib.request.build_opener(NoRedirect)
+        self.http.addheaders = [("User-Agent", "Gengar-BD-Worker/1.0 (+https://github.com/sakiila/gengar-bark-next)")]
         url = urlsplit(cfg['url'])
         if url.scheme != 'https' or not url.hostname or url.path != '/api/gengar/bd':
             raise ValueError('Invalid Gengar endpoint')
