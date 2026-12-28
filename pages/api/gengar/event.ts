@@ -1,3 +1,5 @@
+import { meetingRequest, bookMeeting } from "@/lib/bob-agent/meeting";
+import { WebClient } from "@slack/web-api";
 import { command } from '@/lib/bob-agent/bd-command';
 import { enqueue as enqueueBD } from '@/lib/bob-agent/bd-queue';
 import { NextApiRequest, NextApiResponse } from 'next';
@@ -85,6 +87,14 @@ export default async function handler(
       if (event.tab === 'home' && validUser(event.user)) {
         await publishGengarHome(req.body.team_id, event.user).catch(() => log.warn('Could not publish Gengar Home'));
       }
+      return;
+    }
+    const meeting = meetingRequest(req.body);
+    if (meeting !== undefined) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      res.status(200).end();
+      await bookMeeting(meeting, event, new WebClient(process.env.SLACK_BOT_TOKEN))
+        .catch(() => log.warn("Could not deliver meeting result"));
       return;
     }
     const pilot = getPilotConfig();

@@ -75,6 +75,7 @@ RUN find . -type f -name "*.js.map" -delete \
        fi
 
 # 只在构建时复制环境文件，不包含在版本控制中
+COPY --chown=nextjs:nodejs scripts/check-calendar.mjs ./
 COPY --chown=nextjs:nodejs .env ./
 
 # 切换到非 root 用户
