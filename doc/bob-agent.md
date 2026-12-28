@@ -58,8 +58,9 @@ membership and chat/history permissions, Redis, and a dedicated random GENGAR_BD
 (GitHub Actions secret, at least 32 characters). To link status cards set the optional
 GENGAR_BD_ISSUES_URL Actions variable to the HTTPS workspace issues URL ending in /bd/issues.
 For conversations.replies in channels, configure SLACK_USER_TOKEN with the owner's history
-permissions. The service checks the token owner and team. Only the command, IDs and thread
-permalink are passed to Multica. The coordinator needs access to the source thread.
+permissions. The service checks the token owner and team. The command, IDs, permalink and up to 1800 characters from the owner’s previous messages
+are passed to Multica. Other participants’ text stays out of the handoff. If only they
+described the problem, the coordinator needs access to the thread or a brief from the owner.
 
 Run scripts/bd-worker.py with a private JSON config outside the checkout. Fields are url
 (HTTPS /api/gengar/bd), key (same secret), owner and bot (Slack user IDs), slack_host,

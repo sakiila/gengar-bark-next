@@ -60,7 +60,13 @@ async function investigate(task: Task, team: string) {
       source.text !== task.text) return null;
   const context = [messages[0], ...messages.slice(1).slice(-10)].filter(m => !m.bot_id && !('subtype' in m))
     .map(m => m.text || '').join('\n');
-  return engineering(task.text + '\n' + context);
+  if (!engineering(task.text + '\n' + context)) return false;
+  // Do not copy other people's private messages to a different workspace.
+  const ownerContext = messages.filter(m => !engineering(task.text) && m.ts !== task.ts && m.user === task.owner &&
+    !m.bot_id && !('subtype' in m) && !m.edited && m.text && engineering(m.text) && m.ts && m.ts < task.ts)
+    .map(m => m.text).slice(-4).join('\n').slice(0, 1800);
+  return { ownerContext: /password|secret|api[_ -]?key|token|密码|密钥|xox[baprs]-/i.test(ownerContext)
+    ? '' : ownerContext };
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -88,6 +94,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           await save(task, task.lease!, true);
           return res.status(204).end();
         }
+        return res.json({ ...task, ...dev });
       }
       return res.json(task);
     }

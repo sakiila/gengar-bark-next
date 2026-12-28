@@ -45,7 +45,7 @@ test('reads root to classify the contextual command and reports only in that thr
   mockRead.mockResolvedValue({messages:[{ts:task.root,text:'MER-42 修复接口异常'},
     {ts:task.ts,user:'U1',text:task.text}]});
   const res = await call({action:'claim'});
-  expect(res.json).toHaveBeenCalledWith({...task,lease:'test'});
+  expect(res.json).toHaveBeenCalledWith({...task,lease:'test',ownerContext:''});
   jest.mocked(leased).mockResolvedValue({...task});
   const report={action:'report',lease:'test',id:task.id,issue:'BD-42',channel:'COTHER',state:'queued'};
   await call(report);
@@ -60,4 +60,11 @@ test('edited commands and stale leases never post',async()=>{
   expect((await call({action:'claim'})).status).toHaveBeenCalledWith(204);
   expect((await call({action:'report',lease:'old',id:task.id,issue:'BD-42',state:'done'})).status).toHaveBeenCalledWith(409);
   expect(mockPost).not.toHaveBeenCalled();
+});
+
+test('preserves an owner-authored task when the coordinator cannot read the channel',async()=>{
+  mockRead.mockResolvedValue({messages:[{ts:task.root,user:'U1',text:'检查研发环境'},
+    {ts:'1798396210.123456',user:'U3',text:'other content'}, {ts:task.ts,user:'U1',text:task.text}]});
+  const res=await call({action:'claim'});
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ownerContext:'检查研发环境'}));
 });
