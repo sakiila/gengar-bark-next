@@ -1,3 +1,5 @@
+import { command } from '@/lib/bob-agent/bd-command';
+import { enqueue as enqueueBD } from '@/lib/bob-agent/bd-queue';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { verifyRequest } from '@/lib/slack/slack';
 import emojiChanged from '@/lib/events-handlers/emoji-changed';
@@ -86,6 +88,12 @@ export default async function handler(
       return;
     }
     const pilot = getPilotConfig();
+    const bd = pilot && process.env.GENGAR_BD_KEY && command(req.body, pilot);
+    if (bd) {
+      if (!verifySlackEvent(rawBody, req.headers)) return res.status(403).end();
+      await enqueueBD(bd);
+      return res.status(200).end();
+    }
     // User subscriptions must never fall through to public pilot or forwarding handlers.
     if (type === 'event_callback' && event?.type === 'message' && ['channel', 'group'].includes(event.channel_type) &&
         Array.isArray(req.body.authorizations) && req.body.authorizations.some((auth: any) => auth?.is_bot === false) &&

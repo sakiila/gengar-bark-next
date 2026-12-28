@@ -89,9 +89,27 @@ describe('private mention mode', () => {
     expect(acknowledgeMention).not.toHaveBeenCalled();
   });
 
-  test('skips self-mentions, bots, plain text, group tags and inaccessible or externally shared channels', async () => {
+  test('only signed owner commands reach the separate BD queue', async () => {
+    const oldKey = process.env.GENGAR_BD_KEY;
+    process.env.GENGAR_BD_KEY = 'x'.repeat(48);
+    try {
+      const body = { ...payload, event: { ...message, ts:'1798396250.489599', thread_ts:'1798396200.123456',
+        user:'UBOB', text:'<@UGENGAR> 帮我处理一下' } };
+      expect((await send(body, {'x-slack-signature':'bad'})).response.statusCode).toBe(403);
+      expect(redis.eval).not.toHaveBeenCalled();
+      expect((await send(body)).response.statusCode).toBe(200);
+      expect(redis.eval).toHaveBeenCalledWith(expect.any(String),
+        ['gengar:bd:v1:CANOTHER-1798396250.489599','gengar:bd:v1:due'],expect.any(Array));
+      expect(enqueueMention).not.toHaveBeenCalled();
+    } finally {
+      if (oldKey === undefined) delete process.env.GENGAR_BD_KEY;
+      else process.env.GENGAR_BD_KEY = oldKey;
+    }
+  });
+
+  test('skips self-mentions, bots without an owner mention, plain text, group tags and inaccessible or externally shared channels', async () => {
     jest.mocked(canShareShadowDraft).mockResolvedValue(false);
-    for (const change of [{ user: 'UBOB' }, { bot_id: 'BTEST' }, { text: '@Bob 排查' },
+    for (const change of [{ user: 'UBOB' }, { bot_id: 'BTEST', text: '<@UGENGAR> 排查' }, { text: '@Bob 排查' },
       { text: '<!subteam^SGROUP> 排查' }, { text: '> <@UBOB> 排查' }]) {
       expect((await send({ ...payload, event: { ...message, ...change } })).response.statusCode).toBe(200);
     }

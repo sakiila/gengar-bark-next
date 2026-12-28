@@ -44,3 +44,31 @@ Run `node --env-file=/path/to/worker.env scripts/bob-agent-worker.mjs` from the 
 To pause intake, remove one of the four server settings or disable the Slack subscription. Stop the Mac worker to pause processing. Check the Mac worker log for the final status of a test job and confirm the DM in Slack.
 
 To enable private Draft PR creation, set `BOB_AGENT_REPAIR_REPO=owner/private-repo` on both the shadow-mode server and its worker, and set `BOB_AGENT_GITHUB_LOGIN` on the worker. From the configured owner's one-on-one Gengar DM, send `帮我开个 PR owner/private-repo：<specific change>`. The worker proposes edits from the default-branch snapshot, checks the staged diff, pushes a task-specific branch and opens a draft. Gengar returns a link in the same DM thread. A repeated delivery of the same Slack message uses the same task and branch.
+
+## Owner-only engineering delegation
+
+In a non-shared internal channel where the bot and owner are members, reply to a task with
+`@Gengar 帮我处理一下`. The event must contain a real Slack mention of the configured bot.
+The bridge matches engineering terms in the source thread or command. If ambiguous, specify
+`@Gengar 帮我处理一下：研发，排查接口超时并补回归测试`. An edit does not start work.
+A new message is a new request. Delivery retries for a given Slack timestamp share one job.
+
+The deployed service needs the existing pilot settings, Slack event signing secret, bot
+membership and chat/history permissions, Redis, and a dedicated random GENGAR_BD_KEY
+(GitHub Actions secret, at least 32 characters). To link status cards set the optional
+GENGAR_BD_ISSUES_URL Actions variable to the HTTPS workspace issues URL ending in /bd/issues.
+For conversations.replies in channels, configure SLACK_USER_TOKEN with the owner's history
+permissions. The service checks the token owner and team. Only the command, IDs and thread
+permalink are passed to Multica. The coordinator needs access to the source thread.
+
+Run scripts/bd-worker.py with a private JSON config outside the checkout. Fields are url
+(HTTPS /api/gengar/bd), key (same secret), owner and bot (Slack user IDs), slack_host,
+cli (absolute path to the local Multica profile wrapper), workspace, member, coordinator
+and dev (Multica UUIDs). Run with --check to verify identities without claiming jobs.
+Without flags the process polls every 30 seconds and updates the original thread on changes.
+Keep the adjacent SQLite file across restarts. If creation times out, the worker searches for
+the unique tag before reporting an uncertain outcome. Check Multica before requesting a retry.
+
+The Mac must be awake for pickup and status tracking. Pending jobs expire after seven days.
+Remove the server secret and redeploy to disable intake. Stopping the worker pauses handling
+but does not cancel already assigned work.
