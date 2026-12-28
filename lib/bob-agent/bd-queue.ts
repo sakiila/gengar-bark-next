@@ -4,7 +4,7 @@ import type { Source } from './bd-command';
 
 const prefix = 'gengar:bd:v1:';
 const due = prefix + 'due';
-export type Task = Source & { issue?: string; issueId?: string; state?: string; reply?: string; lease?: string };
+export type Task = Source & { summaryHash?: string; issue?: string; issueId?: string; state?: string; reply?: string; lease?: string };
 
 export async function enqueue(source: Source) {
   return redis.eval(`

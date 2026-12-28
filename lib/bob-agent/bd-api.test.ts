@@ -68,3 +68,16 @@ test('preserves an owner-authored task when the coordinator cannot read the chan
   const res=await call({action:'claim'});
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ownerContext:'检查研发环境'}));
 });
+
+test('updates the same reply only when the result changes', async()=>{
+  jest.mocked(leased).mockResolvedValue({...task,reply:'1798396300.111111',issue:'BD-42'});
+  const report={action:'report',lease:'test',id:task.id,issue:'BD-42',state:'executed',summary:'测试通过'};
+  await call(report);
+  await call(report);
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining('测试通过')}));
+  await call({...report,summary:'验证通过'});
+  expect(mockUpdate).toHaveBeenCalledTimes(2);
+  await call({...report,state:'waiting',summary:'<@U1> secret'});
+  expect(JSON.stringify(mockUpdate.mock.calls)).not.toContain('secret');
+});

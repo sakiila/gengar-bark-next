@@ -45,3 +45,15 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(bridge.status({'status':'in_progress'}, [],'d'),'active')
         self.assertEqual(bridge.status({'status':'in_progress'}, [{'assignee_id':'d'}],'d'),'personal')
         self.assertEqual(bridge.status({'status':'done'}, [{'assignee_id':'d'}],'d'),'done')
+
+    def test_review_outcomes(self):
+        def check(text, children=None):
+            run = dict(agent_id='bot', status='completed', result=dict(output=text))
+            return bridge.outcome(dict(status='in_review'), children or [],
+                                  dict(dev='dev', coordinator='bot'), [run])
+        self.assertEqual(check('已派单'), ('review', ''))
+        self.assertEqual(check('GENGAR_NEEDS_INPUT: 选择分支'), ('waiting', '选择分支'))
+        self.assertEqual(check('GENGAR_RESULT: 测试通过'), ('executed', '测试通过'))
+        self.assertEqual(check('GENGAR_RESULT: 测试通过', [dict(status='in_progress')]), ('review', ''))
+        self.assertEqual(check('GENGAR_RESULT: secret=123'), ('review', ''))
+        self.assertEqual(check('git version 2.54.0 exit code 0'), ('executed', 'git version 2.54.0（退出码 0）'))
