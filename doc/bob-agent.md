@@ -73,3 +73,15 @@ the unique tag before reporting an uncertain outcome. Check Multica before reque
 The Mac must be awake for pickup and status tracking. Pending jobs expire after seven days.
 Remove the server secret and redeploy to disable intake. Stopping the worker pauses handling
 but does not cancel already assigned work.
+
+### Cross-repository CI
+
+For Gengar development tasks, link every delivery PR to the Multica parent or a direct
+child. The coordinator must wait for the current head's checks, record evidence and
+use a bounded Multica wakeup when checks are pending. The worker also queries GitHub
+before reporting completion, including PRs linked in the result summary. It needs
+authenticated gh access (PATH, /opt/homebrew/bin/gh or an absolute gh config value).
+For moego-api-v3 and workflows invoking API integration tests, the external
+API Integration Test commit status must explicitly succeed. Missing or unreadable
+checks keep the task under review. Failures block delivery. Both states are polled
+again. No-PR investigations remain eligible for normal reporting.
